@@ -91,12 +91,15 @@ def update(cache_dir: Path, *, refresh: bool = False, client: httpx.Client | Non
     folder = cache_dir / "reference"
     folder.mkdir(parents=True, exist_ok=True)
     out_csv, meta_path = folder / "miteco_embalses.csv.gz", folder / "miteco_embalses.json"
-    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    try:
+        meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    except ValueError:
+        meta = {}  # damaged: behave as if never checked
 
     if mdb_file is not None:  # manual import of a file the user already has
         importer(mdb_file, out_csv)
         meta.update(source=str(mdb_file), checked_at=time.time())
-        meta_path.write_text(json.dumps(meta))
+        _write_meta(meta_path, meta)
         return out_csv
     if (not refresh and out_csv.exists()
             and time.time() - meta.get("checked_at", 0) < MAX_AGE_S):
@@ -114,7 +117,7 @@ def update(cache_dir: Path, *, refresh: bool = False, client: httpx.Client | Non
         with client.stream("GET", URL, headers=headers) as resp:
             if resp.status_code == 304:  # unchanged since last download
                 meta["checked_at"] = time.time()
-                meta_path.write_text(json.dumps(meta))
+                _write_meta(meta_path, meta)
                 return out_csv
             resp.raise_for_status()
             with tempfile.TemporaryDirectory() as tmp:
@@ -132,8 +135,14 @@ def update(cache_dir: Path, *, refresh: bool = False, client: httpx.Client | Non
     finally:
         if own:
             client.close()
-    meta_path.write_text(json.dumps(meta))
+    _write_meta(meta_path, meta)
     return out_csv
+
+
+def _write_meta(path: Path, meta: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta))
+    tmp.replace(path)
 
 
 def _fold(text: str) -> str:

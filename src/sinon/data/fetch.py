@@ -9,6 +9,8 @@ result overlays exactly on web maps.
 from __future__ import annotations
 
 import math
+import os
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,8 +198,20 @@ def _write_tif(path: Path, data, grid: Grid) -> None:
     profile = {"driver": "GTiff", "height": grid.height, "width": grid.width,
                "count": data.shape[0], "dtype": data.dtype, "crs": "EPSG:4326",
                "transform": grid.transform, "compress": "deflate", "nodata": 0}
-    with rasterio.open(path, "w", **profile) as dst:
-        dst.write(data)
+    # Written under a temporary name, then renamed: a run stopped mid-write (Ctrl+C, crash)
+    # leaves no half-written file that a later run would take for a valid cache entry.
+    tmp = _tmp_name(path)
+    try:
+        with rasterio.open(tmp, "w", **profile) as dst:
+            dst.write(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _tmp_name(path: Path) -> Path:
+    # Unique per process and thread: parallel workers never share a temporary file.
+    return path.with_name(f".{path.stem}.{os.getpid()}.{threading.get_ident()}.tmp{path.suffix}")
 
 
 def _inside(aoi: AOI, grid: Grid):
@@ -239,7 +253,12 @@ def _mosaic(scenes: list[SceneRef], backend: DataBackend, band: str, grid: Grid,
 def _save_png(rgba, path: Path) -> None:
     from PIL import Image
 
-    Image.fromarray(rgba, mode="RGBA").save(path)
+    tmp = _tmp_name(path)
+    try:
+        Image.fromarray(rgba, mode="RGBA").save(tmp, format="PNG")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def fetch_clip(scene: SceneRef, backend: DataBackend, area: AOI | BBox, out_dir: Path,
@@ -277,10 +296,14 @@ def fetch_clip(scene: SceneRef, backend: DataBackend, area: AOI | BBox, out_dir:
 def _band(scene: SceneRef, backend: DataBackend, band: str, grid: Grid, cache_path: Path,
           refresh: bool):
     import rasterio
+    import rasterio.errors
 
     if not refresh and cache_path.exists():
-        with rasterio.open(cache_path) as ds:
-            return ds.read(1)
+        try:
+            with rasterio.open(cache_path) as ds:
+                return ds.read(1)
+        except rasterio.errors.RasterioError:
+            cache_path.unlink(missing_ok=True)  # damaged (e.g. older version): fetch again
     keys = BAND_ASSETS.get(backend.name, {})
     asset = keys.get(band, band)
     if asset not in scene.assets:

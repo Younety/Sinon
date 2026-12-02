@@ -147,3 +147,16 @@ def test_overview_level_and_auto_resolution():
     assert auto_resolution(BBox(4.30, 51.90, 4.40, 51.95)) == 10  # ~38 km²
     assert auto_resolution(BBox(-5.6, 38.8, -5.1, 39.1)) == 20  # ~1 450 km²
     assert auto_resolution(BBox(-6.0, 38.6, -5.0, 39.2)) == 40  # ~5 200 km²
+
+
+def test_damaged_cache_file_is_fetched_again(make_tile, tmp_path):
+    from sinon.data.backends.stac import EarthSearch
+
+    tile = make_tile(water_until=0.5)
+    scene = scene_for(tile)
+    (first,) = fetch_masks(scene, EarthSearch(), AREA, ["water"], tmp_path)
+    for tif in tmp_path.glob("*_green.tif"):
+        tif.write_bytes(b"half-written")  # as if a run had been stopped mid-write
+    (again,) = fetch_masks(scene, EarthSearch(), AREA, ["water"], tmp_path)
+    assert again.area_km2 == first.area_km2
+    assert not list(tmp_path.glob(".*.tmp*"))  # no temporary file left behind

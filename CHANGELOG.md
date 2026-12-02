@@ -30,6 +30,9 @@
 - Large areas: automatic pixel size (10, 20, 40 or 80 m, grid kept under 4 million pixels)
   read from the files' overviews, so a 20 m grid downloads a quarter of the data;
   `--resolution` to force it.
+- Cache files (images, masks, reference metadata) are written under a temporary name and
+  renamed when complete: stopping a run with Ctrl+C no longer leaves broken files; a damaged
+  cached image is fetched again.
 - Catalogue searches follow the STAC "next" pages: long periods are no longer cut to the
   latest 100 scenes (default cap raised to 1000).
 
