@@ -17,6 +17,10 @@
   water frequency over the series (Zhao & Gao 2018; Mullen et al. 2021). CSV and chart show
   both the observed and the filled area.
 - Outliers flagged (not removed) with a Hampel filter; drawn as red crosses on the chart.
+- `sinon reference update|search`: official weekly storage of Spanish reservoirs (MITECO),
+  downloaded automatically at most once a week (conditional request, cached CSV).
+- `sinon validate`: satellite water area vs. official storage for a reservoir found by name;
+  Spearman and Pearson correlations, overlay chart and scatter plot, JSON output.
 
 ### Fixed
 - Snow or ice on a lake no longer counts as dry land for the water mask: those pixels are

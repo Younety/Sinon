@@ -61,14 +61,17 @@ def _parse(results: list[dict]) -> list[Place]:
     return places
 
 
-def geocode(query: str, *, limit: int = 5, client: httpx.Client | None = None,
-            cache: JsonCache | None = None, refresh: bool = False) -> list[Place]:
+def geocode(query: str, *, limit: int = 5, country: str | None = None,
+            client: httpx.Client | None = None, cache: JsonCache | None = None,
+            refresh: bool = False) -> list[Place]:
     query = query.strip()
     if not query:
         raise ValueError("empty place name")
     params = {"q": query, "format": "jsonv2", "polygon_geojson": 1, "limit": limit,
               # simplify outlines to ~50 m: plenty for an AOI, far lighter to store and draw
               "polygon_threshold": 0.0005}
+    if country:
+        params["countrycodes"] = country.lower()  # ISO 3166-1 alpha-2, e.g. "es"
     cache = cache if cache is not None else JsonCache(settings.cache_dir / "geocode")
     key = cache.key(NOMINATIM_URL, params)
     if not refresh and (payload := cache.get(key, GEOCODE_TTL_S)) is not None:

@@ -6,6 +6,7 @@ SinoN only uses data that anyone can re-download or redistribute. Raw imagery is
 | --- | --- | --- | --- |
 | Copernicus Sentinel-1, -2, -5P | Oil tanks, ships, NO2, land change | Free, full and open access, commercial use included ([legal notice](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice)) | "Contains modified Copernicus Sentinel data [year]" |
 | OpenStreetMap | Discovery of tanks, terminals, ports, industrial areas | [ODbL 1.0](https://www.openstreetmap.org/copyright) | "© OpenStreetMap contributors". Derived site databases published here stay under ODbL. |
+| MITECO Boletín Hidrológico (Spain) | Ground truth: weekly stored volume of every reservoir > 5 hm³ since 1988 | Public data, provisional and subject to revision ([MITECO](https://www.miteco.gob.es/es/agua/temas/evaluacion-de-los-recursos-hidricos/boletin-hidrologico.html)); downloaded at runtime, never committed | "Source: MITECO, Boletín Hidrológico" |
 | Nominatim (OpenStreetMap geocoder) | Finding an area by name | [Usage policy](https://operations.osmfoundation.org/policies/nominatim/): 1 request/s max, cached, no bulk | "© OpenStreetMap contributors" |
 | Global Energy Monitor trackers | Oil, gas, steel infrastructure | CC BY 4.0 unless noted ([GEM](https://globalenergymonitor.org/)) | Tracker name, "Global Energy Monitor", release date |
 | OGIM (Environmental Defense Fund) | Oil and gas infrastructure | CC BY 4.0 | EDF OGIM, version |

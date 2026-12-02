@@ -58,6 +58,21 @@ flags outliers, and writes a CSV, a chart and a JSON file. Place lookups use [No
 per second, an identifying User-Agent, results cached for a year, no autocomplete and no bulk
 geocoding. `--place` also works with `fetch` and `compare`.
 
+### Validation against official data
+
+```bash
+sinon reference search "Buendía"            # official weekly storage of Spanish reservoirs
+sinon validate --reservoir "Buendía" --start 2024-01-01 --end 2025-12-31
+```
+
+`sinon validate` downloads the Spanish ministry's reservoir database by itself (MITECO
+Boletín Hidrológico, every reservoir above 5 hm³, weekly since 1988; at most once a week, and
+not at all if the server says it has not changed), finds the reservoir outline on
+OpenStreetMap, builds the satellite series, pairs each pass with the closest weekly reading and
+reports Spearman and Pearson correlations with an overlay chart and a scatter plot. Area and
+volume are not linearly related (reservoirs are wider at the top), hence Spearman as the main
+score. The database is never committed to the repository.
+
 Compare two periods on a single HTML file (synchronised maps side by side, change layer,
 areas in km²):
 

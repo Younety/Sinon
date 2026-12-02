@@ -420,6 +420,137 @@ def series(
         webbrowser.open(png_path.resolve().as_uri())
 
 
+reference_app = typer.Typer(help="Official reference data used to validate SinoN.")
+app.add_typer(reference_app, name="reference")
+
+
+@reference_app.command("update")
+def reference_update(
+    file: Path = typer.Option(None, help="Import a BD-Embalses.mdb you already have"),
+    cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
+    refresh: bool = typer.Option(False, help="Download even if checked less than a week ago"),
+) -> None:
+    """Download (at most weekly) the official storage of Spanish reservoirs (MITECO)."""
+    from sinon.reference.miteco import load, update
+
+    typer.echo("Checking MITECO reservoir database (downloads only if it changed)...")
+    path = update(cache_dir, refresh=refresh, mdb_file=file)
+    data = load(path)
+    last = max(r[-1].day for r in data.values())
+    typer.echo(f"{len(data)} reservoirs, data up to {last} — {path}")
+
+
+@reference_app.command("search")
+def reference_search(
+    name: str = typer.Argument(..., help="Reservoir name, e.g. 'Buendía'"),
+    cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
+) -> None:
+    """Find a Spanish reservoir in the official database."""
+    from sinon.reference.miteco import load, search, update
+
+    data = load(update(cache_dir))
+    hits = search(data, name)
+    if not hits:
+        typer.echo("No reservoir found.")
+        raise typer.Exit(1)
+    for h in hits[:15]:
+        last = data[h][-1]
+        typer.echo(f"{h:<30} capacity {last.capacity_hm3:8.0f} hm³   "
+                   f"last {last.day}: {last.volume_hm3:7.0f} hm³ ({last.fill_ratio:.0%})")
+
+
+@app.command()
+def validate(
+    reservoir: str = typer.Option(..., help="Spanish reservoir name, e.g. 'Buendía'"),
+    start: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    end: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    place: str = typer.Option(
+        None, help="Override the place searched on OpenStreetMap (default: 'Embalse de <name>')"
+    ),
+    place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
+    aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the reservoir"),
+    min_clear: float = typer.Option(0.7, help="Min visible share of the reservoir per pass"),
+    max_scenes: int = typer.Option(100, help="Max scenes requested from the catalogue"),
+    workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
+    cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
+    out_dir: Path = typer.Option(Path("outputs"), help="Where chart and JSON go"),
+    open_chart: bool = typer.Option(True, "--open/--no-open", help="Open the chart"),
+) -> None:
+    """Compare the satellite water area of a Spanish reservoir with its official weekly
+    storage: overlay chart, scatter plot, Spearman and Pearson correlations."""
+    from sinon.analysis.series import build_series
+    from sinon.analysis.validate import match, plot_validation, score
+    from sinon.aoi import AOI
+    from sinon.data.backends import SENTINEL_2_L2A
+    from sinon.geocode import geocode
+    from sinon.reference.miteco import load, search, update
+
+    data = load(update(cache_dir))
+    hits = search(data, reservoir)
+    if not hits:
+        raise typer.BadParameter(f"{reservoir!r} not in the MITECO database; "
+                                 "try `sinon reference search`")
+    name = hits[0]
+    readings = data[name]
+    typer.echo(f"Reference: {name} (MITECO, capacity {readings[-1].capacity_hm3:.0f} hm³)")
+
+    if aoi_file:
+        aoi = AOI.from_geojson(aoi_file)
+    else:
+        query = place or f"Embalse de {name}"
+        places = geocode(query, country="es")
+        water = [p for p in places if p.category.split("/")[0] in ("natural", "water", "landuse")
+                 and p.geometry and p.geometry.get("type") != "Point"]
+        pool = water or places
+        if not pool:
+            raise typer.BadParameter(f"no outline found for {query!r}; use --place or --aoi")
+        chosen = pool[min(place_index, len(pool) - 1)]
+        typer.echo(f"Outline: {chosen.name} ({chosen.category}, OpenStreetMap)")
+        aoi = chosen.to_aoi()
+
+    be = choose_backend(SENTINEL_2_L2A)
+    typer.echo(f"Satellite series from {be.name}...")
+
+    def progress(i, n, scene, outcome):
+        if i % 10 == 0 or i == n:
+            typer.echo(f"  {i}/{n} passes processed")
+
+    points, rejected, truncated = build_series(
+        be, aoi, start.date(), end.date(), ["water"], cache_dir / "clips", min_valid=min_clear,
+        max_scenes=max_scenes, workers=min(max(workers, 1), 8), progress=progress)
+    if truncated:
+        typer.echo("Catalogue limit reached: shorten the period or raise --max-scenes.", err=True)
+    pairs = match(points, readings)
+    sc = score(pairs)
+    typer.echo(f"{len(points)} passes kept, {len(rejected)} rejected, {sc.n} matched with an "
+               f"official reading (≤ 4 days apart)")
+    typer.echo(f"Spearman ρ = {sc.spearman:.3f}   Pearson r = {sc.pearson:.3f}")
+    if sc.n < 10:
+        typer.echo("Fewer than 10 matched dates: the scores are not meaningful yet; "
+                   "widen the period.", err=True)
+
+    slug = "".join(ch if ch.isalnum() else "_" for ch in name)[:40].strip("_")
+    stem = f"validate_{slug}_{start:%Y%m%d}_{end:%Y%m%d}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"{stem}.json").write_text(json.dumps({
+        "reservoir": name, "reference": "MITECO Boletín Hidrológico (provisional data)",
+        "aoi": aoi.name, "n": sc.n, "spearman": sc.spearman, "pearson": sc.pearson,
+        "pairs": [{"date": p.day.isoformat(), "area_km2": round(p.area_km2, 4),
+                   "volume_hm3": p.reference, "gap_days": p.gap_days} for p in pairs],
+    }, indent=2), encoding="utf-8")
+    try:
+        png = plot_validation(points, readings, pairs, sc, out_dir / f"{stem}.png",
+                              f"SinoN validation — {name} — {start:%Y-%m-%d} → {end:%Y-%m-%d}")
+    except ImportError:
+        png = None
+        typer.echo('matplotlib is missing, chart skipped: pip install -e ".[dev]"', err=True)
+    typer.echo(f"Chart : {png or '-'}\nJSON  : {out_dir / (stem + '.json')}")
+    if open_chart and png:
+        import webbrowser
+
+        webbrowser.open(png.resolve().as_uri())
+
+
 @app.command()
 def version() -> None:
     from sinon import __version__
