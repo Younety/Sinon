@@ -19,9 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-eo = ["openeo>=0.30", "xarray>=2024.1", "rioxarray>=0.15"]
+eo = ["rasterio>=1.3", "numpy>=1.24", "pillow>=10", "folium>=0.15", "shapely>=2.0", "openeo>=0.30"]
 db = ["psycopg[binary]>=3.1", "geoalchemy2>=0.15", "sqlalchemy>=2.0"]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "sinon-eo[eo]"]
 
 [project.scripts]
 sinon = "sinon.cli:app"
@@ -36,3 +36,7 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+[tool.ruff.lint]
+# typer declares CLI options as function defaults by design.
+ignore = ["B008"]

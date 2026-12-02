@@ -1,6 +1,6 @@
 # Data sources and attributions
 
-Sinon only uses data that anyone can re-download or redistribute. Raw imagery is never committed to this repository.
+SinoN only uses data that anyone can re-download or redistribute. Raw imagery is never committed to this repository.
 
 | Source | Used for | Licence / terms | Required attribution |
 | --- | --- | --- | --- |

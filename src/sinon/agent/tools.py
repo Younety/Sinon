@@ -7,7 +7,7 @@ report only from the numbers they return.
 TOOLS: list[dict] = [
     {
         "name": "search_sites",
-        "description": "Find sites already stored in the Sinon database by name, kind or area.",
+        "description": "Find sites already stored in the SinoN database by name, kind or area.",
         "input_schema": {
             "type": "object",
             "properties": {

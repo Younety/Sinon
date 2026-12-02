@@ -9,7 +9,13 @@ from dataclasses import dataclass
 
 import httpx
 
+from sinon.cache import DAY, JsonCache, Throttle, polite_request
 from sinon.config import settings
+
+# Overpass asks clients not to run parallel queries; one request every 2 s is well within limits.
+_THROTTLE = Throttle(2.0)
+# OSM objects change slowly: a month-old answer is fine for site discovery.
+OVERPASS_TTL_S = 30 * DAY
 
 # Overpass filters per kind of site. Tags documented on wiki.openstreetmap.org.
 KIND_FILTERS: dict[str, list[str]] = {
@@ -85,14 +91,29 @@ def parse_elements(payload: dict) -> list[Candidate]:
     return out
 
 
-def discover(kind: str, bbox: BBox, client: httpx.Client | None = None) -> list[Candidate]:
+def discover(
+    kind: str,
+    bbox: BBox,
+    client: httpx.Client | None = None,
+    *,
+    cache: JsonCache | None = None,
+    refresh: bool = False,
+) -> list[Candidate]:
+    """Query Overpass, unless the same query was answered less than OVERPASS_TTL_S ago."""
     query = build_query(kind, bbox)
+    cache = cache if cache is not None else JsonCache(settings.cache_dir / "overpass")
+    key = cache.key(settings.overpass_url, query)
+    if not refresh and (payload := cache.get(key, OVERPASS_TTL_S)) is not None:
+        return parse_elements(payload)
+
     own_client = client is None
     client = client or httpx.Client(timeout=90, headers={"User-Agent": "sinon-eo (github.com/Younety/sinon)"})
     try:
-        resp = client.post(settings.overpass_url, data={"data": query})
-        resp.raise_for_status()
-        return parse_elements(resp.json())
+        resp = polite_request(client, "POST", settings.overpass_url, data={"data": query},
+                              throttle=_THROTTLE)
+        payload = resp.json()
     finally:
         if own_client:
             client.close()
+    cache.set(key, payload)
+    return parse_elements(payload)

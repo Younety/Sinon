@@ -1,8 +1,10 @@
-# Sinon
+# SinoN
 
 > *Sinon, the Greek spy who talked Troy into opening its gates — here, open satellite data talks about the economy.*
 
-**Sinon** is an open-source tool that turns free Earth-observation data (Copernicus Sentinel-1, Sentinel-5P, Sentinel-2, VIIRS night lights, AIS ship tracking) into macro-economic indicators: crude oil storage levels, industrial activity, maritime chokepoint traffic.
+*Spelled **SinoN** to avoid confusion with the French word « sinon ». The repository, the Python package and the command stay lowercase: `sinon`.*
+
+**SinoN** is an open-source tool that turns free Earth-observation data (Copernicus Sentinel-1, Sentinel-5P, Sentinel-2, VIIRS night lights, AIS ship tracking) into macro-economic indicators: crude oil storage levels, industrial activity, maritime chokepoint traffic.
 
 You ask a question in plain language — *"How have crude stocks at the port of Rotterdam evolved since June?"* — and an LLM agent selects the relevant sites, delimits the areas of interest, runs deterministic analysis modules and writes a report with maps, time series and uncertainty.
 
@@ -30,11 +32,57 @@ You ask a question in plain language — *"How have crude stocks at the port of 
 
 ```bash
 git clone https://github.com/Younety/sinon.git && cd sinon
-cp .env.example .env            # add your Copernicus Data Space credentials
+cp .env.example .env            # optional: Copernicus credentials, only for --allow-account
 docker compose up -d db         # PostGIS
 pip install -e ".[dev]"
 sinon sites discover --bbox 4.0 51.85 4.5 52.0 --kind oil_tank   # Rotterdam area
+sinon scenes search --collection sentinel-2-l2a --bbox 4.0 51.85 4.5 52.0 \
+  --start 2026-11-01 --end 2026-11-30 --max-cloud 30   # no account needed
+sinon fetch --bbox 4.0 51.85 4.5 52.0 --start 2026-10-01 --end 2026-11-30   # clip + interactive map
+sinon fetch --aoi examples/rotterdam_port.geojson --start 2026-10-01 --end 2026-11-30 \
+  --mask water --mask vegetation                                           # polygon AOI + masks
 ```
+
+An area of interest can be a rectangle (`--bbox`) or any polygon in a GeoJSON file (`--aoi`,
+draw it on [geojson.io](https://geojson.io)): pixels and OSM sites outside it are ignored.
+`--mask` computes spectral-index masks (water: MNDWI, snow: NDSI, vegetation: NDVI) on
+cloud-free pixels only and reports their area in km²; the numbers are saved next to the map
+in a JSON file.
+
+`sinon fetch` picks the least cloudy Sentinel-2 scene, downloads only the area of interest
+(a few MB thanks to Cloud-Optimized GeoTIFFs), saves a GeoTIFF in `cache/`, a PNG preview and a
+self-contained HTML map in `outputs/` (image overlay, area of interest, OpenStreetMap sites), and
+opens the map in your browser.
+
+## Beyond finance
+
+The same building blocks (open imagery, a site database, masks, time series, an agent that
+writes the report) serve many other uses:
+
+| Domain | What SinoN would measure | Data |
+| --- | --- | --- |
+| Water resources | Reservoir water area over time, drought monitoring | Sentinel-2 (MNDWI), Sentinel-1 |
+| Wildfires | Burnt area and severity (dNBR), recovery | Sentinel-2 |
+| Climate and emissions | Methane plumes from oil and gas sites, NO2 hotspots | Sentinel-2 SWIR, Sentinel-5P |
+| Agriculture | Crop vigour, harvest timing, irrigation | Sentinel-2 (NDVI) |
+| Snow and hydropower | Snow cover in catchments feeding dams | Sentinel-2 (NDSI) |
+| Disaster response | Flood extent through clouds | Sentinel-1 |
+| Urban planning | New construction, land take, industrial expansion | Sentinel-2, Sentinel-1 |
+| Maritime | Port congestion, ships not broadcasting AIS | Sentinel-1 + AIS |
+| Journalism and NGOs | Independent checks of official figures | All of the above |
+
+## Being a good citizen of free services
+
+Copernicus mirrors, Overpass and basemap servers are free services run by others. SinoN:
+
+- caches every catalogue search (6 h for recent periods, 30 days for older ones), every
+  OpenStreetMap query (30 days) and every clipped image (forever) in `cache/`, so the same
+  request is never sent twice;
+- spaces its requests (one every 2 s for Overpass, 0.5 s for catalogues) and backs off on
+  `429 Too Many Requests` or `503`, honouring `Retry-After`;
+- downloads only the pixels of the area of interest, never full tiles.
+
+Use `--refresh` to force fresh queries.
 
 ## Roadmap
 

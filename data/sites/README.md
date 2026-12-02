@@ -1,6 +1,6 @@
 # Site database exports
 
-GeoJSON exports of the Sinon site database.
+GeoJSON exports of the SinoN site database.
 
 These files are derived from OpenStreetMap and are licensed under the
 [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).

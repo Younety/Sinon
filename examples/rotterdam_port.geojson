@@ -1,0 +1,16 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"name": "Rotterdam port tank farms (approximate)"},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [4.04, 51.945], [4.10, 51.965], [4.22, 51.945], [4.32, 51.895],
+          [4.30, 51.870], [4.20, 51.880], [4.10, 51.915], [4.04, 51.930], [4.04, 51.945]
+        ]]
+      }
+    }
+  ]
+}

@@ -1,10 +1,14 @@
 import json
+from datetime import datetime
+from pathlib import Path
 
+import httpx
 import typer
 
+from sinon.data.backends import BACKENDS, CANONICAL_COLLECTIONS, choose_backend, get_backend
 from sinon.data.overpass import KIND_FILTERS, BBox, discover
 
-app = typer.Typer(help="Sinon — macro indicators from open Earth-observation data.")
+app = typer.Typer(help="SinoN — macro indicators from open Earth-observation data.")
 sites_app = typer.Typer(help="Manage sites of interest.")
 app.add_typer(sites_app, name="sites")
 
@@ -34,6 +38,125 @@ def sites_discover(
     typer.echo(f"{len(candidates)} candidate(s) — © OpenStreetMap contributors (ODbL)")
     for c in candidates:
         typer.echo(f"{c.source_ref:<22} {c.lat:9.5f} {c.lon:10.5f}  {c.name}")
+
+
+scenes_app = typer.Typer(help="Search satellite scenes in open catalogues.")
+app.add_typer(scenes_app, name="scenes")
+
+
+@scenes_app.command("search")
+def scenes_search(
+    collection: str = typer.Option(..., help=f"One of: {', '.join(CANONICAL_COLLECTIONS)}"),
+    bbox: tuple[float, float, float, float] = typer.Option(
+        ..., help="west south east north, in degrees"
+    ),
+    start: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    end: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
+    max_cloud: float = typer.Option(None, help="Max cloud cover in % (optical only)"),
+    limit: int = typer.Option(20),
+    allow_account: bool = typer.Option(False, help="Allow backends that need an account"),
+) -> None:
+    """List scenes over an area, from the first free backend that serves the collection."""
+    be = get_backend(backend) if backend else choose_backend(collection, allow_account=allow_account)
+    scenes = be.search(collection, BBox(*bbox), start.date(), end.date(),
+                       max_cloud_cover=max_cloud, limit=limit)
+    typer.echo(f"{len(scenes)} scene(s) from {be.name}")
+    for s in scenes:
+        cloud = "" if s.cloud_cover is None else f"{s.cloud_cover:5.1f}% cloud"
+        typer.echo(f"{s.acquired_at:%Y-%m-%d %H:%M}  {s.id:<45} {cloud}")
+
+
+@app.command()
+def fetch(
+    start: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    end: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    bbox: tuple[float, float, float, float] = typer.Option(
+        None, help="west south east north, in degrees (or use --aoi)"
+    ),
+    aoi_file: Path = typer.Option(
+        None, "--aoi", help="GeoJSON polygon of the area of interest (draw it on geojson.io)"
+    ),
+    mask: list[str] = typer.Option(
+        [], help="Index mask(s) to compute: water, snow, vegetation. Repeat for several."
+    ),
+    collection: str = typer.Option("sentinel-2-l2a", help="Only sentinel-2-l2a has a preview yet"),
+    max_cloud: float = typer.Option(20.0, help="Max cloud cover of the whole tile, in %"),
+    backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
+    sites: str = typer.Option("oil_tank", help="OSM site kind to show on the map, or 'none'"),
+    cache_dir: Path = typer.Option(Path("cache"), help="Local cache (searches, OSM, clips)"),
+    out_dir: Path = typer.Option(Path("outputs"), help="Where previews, maps and stats go"),
+    open_map: bool = typer.Option(True, "--open/--no-open", help="Open the map in a browser"),
+    refresh: bool = typer.Option(False, help="Ignore the local cache and query servers again"),
+) -> None:
+    """Clip the best scene over an area, compute masks and build an interactive map.
+
+    Searches, OSM lookups and clips are cached in cache/: running the same command twice
+    sends no new request to any server.
+    """
+    from sinon.aoi import AOI
+    from sinon.data.fetch import coverage, fetch_clip, fetch_masks, pick_scene
+    from sinon.report.maps import Overlay, make_map
+
+    if (bbox is None) == (aoi_file is None):
+        raise typer.BadParameter("give either --bbox or --aoi")
+    aoi = AOI.from_geojson(aoi_file) if aoi_file else AOI.from_bbox(BBox(*bbox))
+    area = aoi.bbox
+
+    be = (get_backend(backend, refresh=refresh) if backend
+          else choose_backend(collection, refresh=refresh))
+    scenes = be.search(collection, area, start.date(), end.date(), max_cloud_cover=max_cloud)
+    typer.echo(f"{len(scenes)} scene(s) from {be.name}")
+    scene = pick_scene(scenes, aoi)
+    cloud = "?" if scene.cloud_cover is None else f"{scene.cloud_cover:.1f}%"
+    cov = coverage(scene, aoi)
+    typer.echo(f"Using {scene.id} ({scene.acquired_at:%Y-%m-%d}, {cloud} cloud, "
+               f"{cov:.0%} of the area covered)")
+    if cov < 0.99:
+        typer.echo("No scene covers the whole area in this period: part of the map stays empty. "
+                   "Widen the dates or raise --max-cloud.", err=True)
+
+    clips_dir = cache_dir / "clips"
+    clip = fetch_clip(scene, be, aoi, clips_dir, refresh=refresh)
+    date_label = f"{scene.acquired_at:%Y-%m-%d}"
+    overlays = [Overlay(clip.png_path, f"Sentinel-2 {date_label}", clip.bounds)]
+    legend = [f"Sentinel-2 L2A, {date_label}, {cloud} cloud (tile)"]
+
+    stats = {"scene": scene.id, "date": date_label, "aoi": aoi.name, "masks": {}}
+    if mask:
+        results = fetch_masks(scene, be, aoi, mask, clips_dir, refresh=refresh)
+        for r in results:
+            overlays.append(Overlay(r.png_path, f"Mask: {r.name}", r.bounds))
+            legend.append(f"{r.name}: {r.area_km2:.2f} km² (cloud-free {r.valid_fraction:.0%})")
+            stats["masks"][r.name] = {"area_km2": round(r.area_km2, 4),
+                                      "valid_fraction": round(r.valid_fraction, 4)}
+            typer.echo(f"Mask {r.name:<11} {r.area_km2:9.2f} km²  "
+                       f"(cloud-free part of the area: {r.valid_fraction:.0%})")
+
+    candidates = []
+    if sites != "none":
+        try:
+            found = discover(sites, area, refresh=refresh)
+        except httpx.HTTPError as exc:  # the map is still useful without OSM sites
+            typer.echo(f"OSM lookup failed ({exc}); map built without sites", err=True)
+            found = []
+        # Overpass returns objects that merely touch the box; keep those whose centre is inside.
+        candidates = [c for c in found if aoi.contains(c.lon, c.lat)]
+        typer.echo(f"{len(candidates)} OSM site(s) inside the area "
+                   f"({len(found) - len(candidates)} outside discarded)")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = clip.png_path.stem
+    preview = out_dir / f"{stem}.png"
+    preview.write_bytes(clip.png_path.read_bytes())
+    (out_dir / f"{stem}.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    html = make_map(aoi, out_dir / f"{stem}.html", overlays=overlays, sites=candidates,
+                    legend=legend, title=f"SinoN — {aoi.name}")
+    typer.echo(f"Preview : {preview}\nStats   : {out_dir / (stem + '.json')}\nMap     : {html}")
+    if open_map:
+        import webbrowser
+
+        webbrowser.open(html.resolve().as_uri())
 
 
 @app.command()

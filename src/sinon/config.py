@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +15,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = ""
     overpass_url: str = "https://overpass-api.de/api/interpreter"
+    cache_dir: Path = Path("cache")
 
 
 settings = Settings()

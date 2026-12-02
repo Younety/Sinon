@@ -1,4 +1,4 @@
--- Sinon site database and cache (PostgreSQL + PostGIS)
+-- SinoN site database and cache (PostgreSQL + PostGIS)
 CREATE EXTENSION IF NOT EXISTS postgis;
 
 CREATE TABLE IF NOT EXISTS sites (
