@@ -8,7 +8,7 @@
 
 You ask a question in plain language — *"How have crude stocks at the port of Rotterdam evolved since June?"* — and an LLM agent selects the relevant sites, delimits the areas of interest, runs deterministic analysis modules and writes a report with maps, time series and uncertainty.
 
-> **Status: v0.1 — early development.** Scene search, clips, masks, two-period comparison and maps work; no time series, analysis module or agent yet. See the [roadmap](#roadmap).
+> **Status: v0.2 in progress.** Scene search, clips, masks, two-period comparison, maps, place search, time series and validation against official reservoir data work; no site database or agent yet. See the [roadmap](#roadmap).
 
 ## Design principles
 
@@ -128,12 +128,13 @@ Use `--refresh` to force fresh queries.
 
 | Version | Content | Done when |
 | --- | --- | --- |
-| v0.1 | Skeleton, CDSE auth, Sentinel download over an area | One command returns an image of a given area |
-| v0.2 | Site database seeded from OSM + Global Energy Monitor | Main European oil terminals listed with their tanks |
-| v0.3 | `oil_tanks` module (Sentinel-1) on 5–10 sites | Error vs. official statistic published here |
-| v0.4 | `no2` module (Sentinel-5P, weather-adjusted) | Out-of-sample error below a PMI + autoregressive baseline |
-| v0.5 | LLM agent, report generation, Streamlit UI | A French or English question yields a full, reproducible report |
-| v1.0 | `ships` module, Docker, tests, docs, online demo | A third party installs it in under 10 minutes |
+| v0.1 ✅ | Scene search over several catalogues, clips, polygon areas, masks, two-period comparison, maps | One command returns a map of a given area |
+| v0.2 (in progress) | Search by place name, time series with gap filling, validation against official data | Satellite series correlated with an official statistic on at least two reservoirs, scores published here |
+| v0.3 | Site database in PostGIS, OSM + Global Energy Monitor | Main European oil terminals and reservoirs listed with their outlines |
+| v0.4 | LLM agent: multi-year reports from a question | A French or English question yields a full, reproducible report |
+| v0.5 | Oil tanks (Sentinel-1) and NO₂ (Sentinel-5P) modules | Error vs. official statistics published here |
+| v0.6 | Web interface: draw or search an area on a map | Same results as the CLI from a browser |
+| v1.0 | Docker, online demo, full technical documentation | A third party installs it in under 10 minutes; every method documented (what is measured, how, filters, algorithms, sensitivity, validation on real data with figures) |
 
 Car counting in parking lots is out of scope: it needs ~50 cm imagery that is neither free nor redistributable.
 
