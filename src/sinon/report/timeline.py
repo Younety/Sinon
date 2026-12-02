@@ -68,7 +68,7 @@ def make_timeline(points, mask: str, aoi: AOI, bounds: tuple[float, float, float
         _shrink(Path(src), frames_dir / name)
         photo = None
         if photos.get(p.day):
-            photo = f"{frames_dir.name}/{p.day:%Y%m%d}_photo.jpg"
+            photo = f"{frames_dir.name}/{p.day:%Y%m%d}_photo{Path(photos[p.day]).suffix}"
             shutil.copyfile(photos[p.day], out_dir / photo)
         rows.append({
             "date": p.day.isoformat(),

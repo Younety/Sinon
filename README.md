@@ -12,7 +12,7 @@ indicators (reservoir levels, oil storage, industrial activity), with an AI agen
 question in plain language and writes a report. The agent is not built yet; see the
 [roadmap](#roadmap).
 
-> **Status: v0.2 in progress.** Works today: scene search, place search, maps, masks,
+> **Status: v0.2.** Works today: scene search, place search, maps, masks,
 > two-period comparison, time series, validation against official reservoir data.
 
 No account is needed: imagery is read from public catalogues (Earth Search on AWS, Microsoft
@@ -105,6 +105,19 @@ Compares the satellite water area of a Spanish reservoir with its official weekl
 automatically. Output: an overlay chart, a scatter plot and two correlation scores (Spearman,
 the main score because area and volume are not proportional, and Pearson).
 
+Results so far (2024–2025, satellite water area vs. official stored volume, one point per
+usable pass matched to the closest weekly reading):
+
+| Reservoir | Capacity | Volume range | Pixel | Matched dates | Spearman ρ | Pearson r |
+| --- | --- | --- | --- | --- | --- | --- |
+| Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | 10 m | 83 | 0.96 | 0.97 |
+| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | 40 m | 79 | 0.86 | 0.93 |
+
+Outline: OpenStreetMap, grown by 500 m. On Buendía, 10, 20 and 40 m pixels give the same
+Spearman score; at 40 m the largest area is about 2.5 % lower (narrow arms are lost).
+La Serena straddles three satellite tiles, has a long, branching shore and is often hazy;
+its lower score comes from those dates.
+
 If the warning *"the water fills 97 % of the outline"* appears, the OpenStreetMap outline is
 smaller than the lake: grow it with `--buffer` (metres) or give your own `--aoi`.
 
@@ -127,7 +140,7 @@ and slowed down when a server asks. Add `--refresh` to force fresh queries.
 | Version | Content |
 | --- | --- |
 | v0.1 ✅ | Scene search, maps, polygon areas, masks, two-period comparison |
-| v0.2 (in progress) | Place search, time series, validation against official data on at least two reservoirs |
+| v0.2 ✅ | Place search, time series, validation against official data on two reservoirs |
 | v0.3 | Database of sites of interest (reservoirs, oil terminals) with their outlines |
 | v0.4 | AI agent: multi-year reports from a question in French or English |
 | v0.5 | Oil tank levels (Sentinel-1 radar) and NO₂ pollution (Sentinel-5P) |

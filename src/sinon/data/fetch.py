@@ -268,7 +268,7 @@ PREVIEW_MAX_PX = 1600
 def fetch_preview(scenes: SceneRef | Sequence[SceneRef], backend: DataBackend,
                   area: AOI | BBox, out_dir: Path, *, refresh: bool = False,
                   max_px: int = PREVIEW_MAX_PX) -> Path:
-    """True-colour JPEG of the area's bounding box, at most `max_px` on its longest side,
+    """True-colour WebP of the area's bounding box, at most `max_px` on its longest side,
     adjacent tiles merged. Read from the file's reduced-resolution copies, so it costs a few
     hundred kB per pass, whatever the size of the area."""
     import numpy as np
@@ -280,7 +280,7 @@ def fetch_preview(scenes: SceneRef | Sequence[SceneRef], backend: DataBackend,
     res = max(RESOLUTION_M, RESOLUTION_M * max(full.width, full.height) / max_px)
     grid = Grid.for_bbox(aoi.bbox, res)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{_stem(scenes, aoi, res)}_preview.jpg"
+    path = out_dir / f"{_stem(scenes, aoi, res)}_preview.webp"
     if not refresh and path.exists():
         return path
     rgb = None
@@ -296,8 +296,11 @@ def fetch_preview(scenes: SceneRef | Sequence[SceneRef], backend: DataBackend,
         rgb[:, empty] = data[:, empty]
     tmp = _tmp_name(path)
     try:
-        Image.fromarray(np.moveaxis(rgb, 0, -1).astype("uint8")).save(tmp, format="JPEG",
-                                                                      quality=85)
+        # Transparent where no tile has data (e.g. outside the satellite's swath), instead
+        # of a black patch over the basemap.
+        alpha = np.where(rgb.any(axis=0), 255, 0).astype("uint8")
+        rgba = np.dstack([np.moveaxis(rgb, 0, -1).astype("uint8"), alpha])
+        Image.fromarray(rgba, mode="RGBA").save(tmp, format="WEBP", quality=85)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] — v0.2
+## [0.2.0] — 2026-12-03
 
 ### Added
 - `sinon place`: look an area up by name through Nominatim (OpenStreetMap); returns the real

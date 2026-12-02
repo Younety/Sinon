@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 # "sinon" is already taken on PyPI, hence the distribution name; the import name stays `sinon`.
 name = "sinon-eo"
-version = "0.1.0"
+version = "0.2.0"
 description = "Macro-economic indicators from open Earth-observation data, with an LLM agent that writes the report."
 readme = "README.md"
 license = { text = "MIT" }
