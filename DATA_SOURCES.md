@@ -15,3 +15,13 @@ SinoN only uses data that anyone can re-download or redistribute. Raw imagery is
 | Umbra Open Data | High-resolution SAR test samples | CC BY 4.0 ([Umbra](https://umbra.space/open-data)) | "SAR-derived data © [year] Umbra Lab, Inc." + changes noted |
 
 Not used and not to be committed: Pléiades/SPOT imagery obtained through DINAMIS (institutional licence), any commercial imagery.
+
+## Related work
+
+Projects SinoN builds on or compares with. Any data or method taken from them will be credited
+here and in the outputs that use it.
+
+| Project | What it does | Link |
+| --- | --- | --- |
+| Global Water Watch (Deltares, WRI, WWF, supported by Google.org) | Surface area of about 71 000 small and medium reservoirs worldwide over nearly 35 years, from Landsat and Sentinel-2 | Donchyts et al. (2022), *Scientific Reports* 12, 13776, [doi:10.1038/s41598-022-17074-6](https://doi.org/10.1038/s41598-022-17074-6) |
+| Reservoir gap filling | Hidden-pixel estimation from per-pixel water occurrence, used by `sinon series` | Zhao & Gao (2018); Mullen et al. (2021) |

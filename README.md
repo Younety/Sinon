@@ -147,6 +147,8 @@ and slowed down when a server asks. Add `--refresh` to force fresh queries.
 | v0.6 | Web interface: draw or search an area on a map |
 | v1.0 | Docker, online demo, full technical documentation of every method and its validation |
 
+Other scenarios under consideration (conflict zones, data centres, agriculture): [docs/IDEAS.md](docs/IDEAS.md).
+
 ## Licences
 
 - Code: [MIT](LICENSE).
