@@ -225,3 +225,30 @@ def test_estimated_pixels_drawn_paler_islands_stay_dry(make_tile, tmp_path):
     assert (alpha == 150).any()  # pale, estimated water under the cloud
     assert (alpha == 170).any()  # observed water
     assert (alpha == 0).any()  # dry land (east side, never wet) left empty
+
+
+def test_rescue_keeps_hazy_lake_not_dark_forest():
+    from pathlib import Path
+
+    from sinon.analysis.series import SeriesPoint, rescue
+    from sinon.data.fetch import MaskResult
+
+    lake = np.zeros((4, 4), bool)
+    lake[:, :2] = True  # west half is the lake
+    forest = np.zeros((4, 4), bool)
+    forest[:, 3] = True  # east column: dark forest, classified as water by ESA every day
+    valid = np.ones((4, 4), bool)
+
+    def result(mask, maybe):
+        return MaskResult("water", Path("x.png"), 0.0, 1.0, (0, 0, 1, 1), mask=mask.copy(),
+                          valid=valid, maybe=maybe)
+
+    clear = [result(lake, forest) for _ in range(3)]
+    hazy = result(np.zeros((4, 4), bool), lake | forest)  # MNDWI fails over the lake
+    pairs = [(SeriesPoint(date(2026, 5, i + 1), f"s{i}", 0, 1.0,
+                          {"water": float(r.mask.sum())}), [r])
+             for i, r in enumerate([*clear, hazy])]
+    rescue(pairs, pixel_area_km2=1.0)
+    assert pairs[3][0].areas_km2["water"] == 8  # the lake is back
+    assert not hazy.mask[:, 3].any()  # the forest is not
+    assert all(p.areas_km2["water"] == 8 for p, _ in pairs[:3])

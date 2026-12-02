@@ -43,6 +43,9 @@ class MaskSpec:
     # Pixels that cannot be judged for this mask, beyond clouds: e.g. a snow- or ice-covered
     # lake is neither water nor dry land for the water mask. They count as gaps, not as zeros.
     unknown: Callable[[dict[str, np.ndarray], np.ndarray | None], np.ndarray] | None = None
+    # Pixels the rule misses but that may belong to the mask: kept aside, and accepted by a
+    # time series only where the mask is often present on other dates (see series.rescue).
+    maybe: Callable[[dict[str, np.ndarray], np.ndarray | None], np.ndarray] | None = None
 
 
 def _scl_is(scl: np.ndarray | None, *classes: int) -> np.ndarray | bool:
@@ -53,6 +56,14 @@ def _water(b, scl):
     # MNDWI > 0 alone also fires on snow and very bright roofs: those reflect strongly in
     # near infrared, water does not; snow is also excluded through its SCL class.
     return (nd(b["green"], b["swir16"]) > 0) & (b["nir"] < 0.15) & ~_scl_is(scl, SCL_SNOW)
+
+
+def _maybe_water(b, scl):
+    # Haze, thin cloud or sun glint brighten all bands evenly and can push MNDWI below 0
+    # over a lake, while ESA's own scene classification still says "water". On land, the
+    # same class also fires on dark forest and shadows, hence "maybe": only trusted where
+    # the pixel is water on other dates.
+    return _scl_is(scl, SCL_WATER) & (b["nir"] < 0.15)
 
 
 def _snow(b, scl):
@@ -96,7 +107,8 @@ MASKS: dict[str, MaskSpec] = {m.name: m for m in (
     MaskSpec("water", "Open water (MNDWI, snow and bright surfaces removed)",
              ("green", "swir16", "nir"), _water, (30, 136, 229), "Xu 2006",
              ("reservoirs", "floods", "drought", "ports"),
-             unknown=lambda b, scl: _scl_is(scl, SCL_SNOW) | _snow(b, scl)),
+             unknown=lambda b, scl: _scl_is(scl, SCL_SNOW) | _snow(b, scl),
+             maybe=_maybe_water),
     MaskSpec("snow", "Snow and ice (NDSI)", ("green", "swir16", "nir"), _snow,
              (0, 229, 255), "Dozier 1989; Hall et al. 1995",
              ("snow", "hydropower", "mountains")),

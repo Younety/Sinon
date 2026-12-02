@@ -142,8 +142,11 @@ DATA.forEach(d => [d.frame, d.photo].forEach(src => {
   if (src) { const img = new Image(); img.src = src; }  // preload
 }));
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
-const photo = L.imageOverlay(DATA[0].photo || BLANK, BOUNDS).addTo(map);
-const overlay = L.imageOverlay(DATA[0].frame, BOUNDS, { opacity: 0.6 }).addTo(map);
+// Fixed stacking: the photo always under the mask, whatever order the boxes are ticked in.
+map.createPane("photo").style.zIndex = 350;
+map.createPane("mask").style.zIndex = 450;
+const photo = L.imageOverlay(DATA[0].photo || BLANK, BOUNDS, { pane: "photo" }).addTo(map);
+const overlay = L.imageOverlay(DATA[0].frame, BOUNDS, { opacity: 0.6, pane: "mask" }).addTo(map);
 const showPhoto = document.getElementById("showPhoto"), showMask = document.getElementById("showMask");
 if (!DATA.some(d => d.photo)) { showPhoto.checked = false; showPhoto.disabled = true; }
 function layers() {

@@ -609,10 +609,12 @@ def validate(
                              cache_dir=cache_dir / "clips", workers=min(max(workers, 1), 8))
     typer.echo(f"Chart : {png or '-'}\nJSON  : {out_dir / (stem + '.json')}\n"
                f"Map   : {page or '-'}")
-    if open_chart and png:
+    # Open the HTML page in the browser: on Windows a PNG goes to the Photos app instead.
+    to_open = page or png
+    if open_chart and to_open:
         import webbrowser
 
-        webbrowser.open(png.resolve().as_uri())
+        webbrowser.open(to_open.resolve().as_uri())
 
 
 @app.command()

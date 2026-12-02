@@ -90,6 +90,7 @@ class MaskResult:
     bounds: tuple[float, float, float, float]
     mask: object = None  # boolean array on the common grid, kept for comparisons
     valid: object = None  # boolean array: pixels that could be judged (in AOI, data, no cloud)
+    maybe: object = None  # boolean array: pixels the rule missed but that may belong to it
 
 
 def auto_resolution(bbox: BBox, max_pixels: float = MAX_PIXELS) -> float:
@@ -383,6 +384,8 @@ def fetch_masks(scene: SceneRef | Sequence[SceneRef], backend: DataBackend, area
                 resolution_m: float = RESOLUTION_M) -> list[MaskResult]:
     """Compute masks over the AOI; clouds, shadows and pixels outside the AOI excluded.
     `scene` may be several same-day scenes (adjacent tiles of one pass), merged per band."""
+    import numpy as np
+
     from sinon.analysis.indices import (
         MASKS,
         boa_offset,
@@ -428,9 +431,13 @@ def fetch_masks(scene: SceneRef | Sequence[SceneRef], backend: DataBackend, area
         spec = MASKS[name]
         valid = judgeable(spec, bands, scl, usable)
         mask = compute_mask(spec, bands, scl, usable)
+        maybe = None
+        if spec.maybe is not None:
+            with np.errstate(invalid="ignore"):
+                maybe = np.asarray(spec.maybe(bands, scl), dtype=bool) & valid & ~mask
         png = out_dir / f"{stem}_{name}.png"
         _save_png(mask_rgba(mask, spec.colour), png)
         results.append(MaskResult(name, png, float(mask.sum()) * grid.pixel_area_km2,
                                   float(valid.sum() / n_inside), grid.bounds, mask=mask,
-                                  valid=valid))
+                                  valid=valid, maybe=maybe))
     return results

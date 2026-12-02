@@ -24,6 +24,12 @@
   `--buffer` grows the outline, and a warning flags an outline that cuts off the lake.
 - `sinon series` writes a timeline page: map with a date slider, play button and the series
   below; frames are the mask images already computed (no extra download).
+- Water under haze or sun glint: pixels ESA's scene classification calls water, missed by
+  MNDWI, are accepted in a time series where the pixel is water on at least a quarter of the
+  dates it was seen (dark forest classified as water is not). Diagnosed on La Serena,
+  19 Oct 2025: 50 km² of lake classified as water by ESA, with MNDWI below 0.
+- Timeline: photo always under the mask; `validate` and `series` open the HTML page rather
+  than the PNG chart (Windows sent it to the Photos app).
 - Timeline: satellite photo of each pass under the mask (small previews read from the files'
   overviews), water estimated under clouds drawn paler, photo/mask toggles; also written by
   `sinon validate`.

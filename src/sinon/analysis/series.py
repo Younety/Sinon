@@ -11,7 +11,10 @@ Three safeguards make the series trustworthy:
    behaves. For each date, hidden pixels take the wet share of visible pixels with the same
    occurrence. This is the approach of the reservoir gap-filling literature (Zhao & Gao 2018;
    Mullen et al. 2021); without it, a cloud over 20 % of a lake reads as a 20 % drop.
-3. Remaining outliers are flagged (not deleted) with a Hampel filter: a value further than
+3. Pixels missed by a mask's rule on one date but flagged by ESA's scene classification
+   (e.g. a lake under haze or sun glint) are accepted where the pixel belongs to the mask on
+   many other dates; isolated look-alikes (dark forest classified as water) are not.
+4. Remaining outliers are flagged (not deleted) with a Hampel filter: a value further than
    3 scaled median absolute deviations from the median of its neighbours.
 """
 
@@ -116,6 +119,32 @@ def _process(scenes, backend, aoi, masks, cache_dir, min_valid, refresh, resolut
                         {r.name: r.area_km2 for r in results},
                         frames={r.name: r.png_path for r in results}, scenes=list(scenes))
     return point, results
+
+
+RESCUE_MIN_OCCURRENCE = 0.25
+
+
+def rescue(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: float,
+           min_occurrence: float = RESCUE_MIN_OCCURRENCE) -> None:
+    """Accept a mask's "maybe" pixels where the pixel is in the mask on at least
+    `min_occurrence` of the dates it was seen. For water: a lake under haze or glint, still
+    classified as water by ESA, is kept; dark forest classified as water is not, because it
+    is never water by the main rule. In place, before fill_gaps."""
+    if not point_results:
+        return
+    for i, first in enumerate(point_results[0][1]):
+        if first.maybe is None:
+            continue
+        masks = [res[i] for _, res in point_results]
+        seen = sum(m.valid.astype("uint16") for m in masks)
+        wet = sum(m.mask.astype("uint16") for m in masks)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            often = np.where(seen > 0, wet / seen, 0) >= min_occurrence
+        for (p, _), m in zip(point_results, masks, strict=True):
+            add = m.maybe & often
+            if add.any():
+                m.mask[add] = True
+                p.areas_km2[first.name] += float(add.sum()) * pixel_area_km2
 
 
 def _paler(colour: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -226,7 +255,9 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
     kept.sort(key=lambda pr: pr[0].day)
     rejected.sort(key=lambda r: r.day)
 
-    fill_gaps(kept, Grid.for_bbox(aoi.bbox, res).pixel_area_km2)
+    pixel_area = Grid.for_bbox(aoi.bbox, res).pixel_area_km2
+    rescue(kept, pixel_area)
+    fill_gaps(kept, pixel_area)
     points = [p for p, _ in kept]
     for name in masks:
         flag_outliers(points, name)
