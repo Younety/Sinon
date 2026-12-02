@@ -45,6 +45,7 @@ class SeriesPoint:
     filled_km2: dict[str, float] = field(default_factory=dict)  # gaps estimated
     outlier: dict[str, bool] = field(default_factory=dict)
     frames: dict[str, Path] = field(default_factory=dict)  # mask image of each pass
+    scenes: list = field(default_factory=list, repr=False)  # tiles of the pass
 
 
 @dataclass(frozen=True)
@@ -113,12 +114,22 @@ def _process(scenes, backend, aoi, masks, cache_dir, min_valid, refresh, resolut
     point = SeriesPoint(d, ids, sum(clouds) / len(clouds) if clouds else None,
                         main.valid_fraction,
                         {r.name: r.area_km2 for r in results},
-                        frames={r.name: r.png_path for r in results})
+                        frames={r.name: r.png_path for r in results}, scenes=list(scenes))
     return point, results
 
 
-def fill_gaps(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: float) -> None:
-    """Fill hidden pixels from per-pixel occurrence (see module docstring). In place."""
+def _paler(colour: tuple[int, int, int]) -> tuple[int, int, int]:
+    return tuple(int(c + (255 - c) * 0.6) for c in colour)
+
+
+def fill_gaps(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: float,
+              frames: bool = True) -> None:
+    """Fill hidden pixels from per-pixel occurrence (see module docstring). In place.
+    With `frames`, also writes for each pass an image where the hidden pixels estimated as
+    wet are drawn in a paler colour (the area figures do not depend on it)."""
+    from sinon.analysis.indices import MASKS, mask_rgba
+    from sinon.data.fetch import _save_png
+
     if not point_results:
         return
     names = [r.name for r in point_results[0][1]]
@@ -140,18 +151,31 @@ def fill_gaps(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: flo
         inside = np.zeros_like(seen, dtype=bool)
         for m in masks:
             inside |= m.valid
+        spec = MASKS[name]
         for (p, _), m in zip(point_results, masks, strict=True):
             hidden = inside & ~m.valid
             estimate = float(m.mask.sum())
+            likely = np.zeros_like(hidden)  # hidden pixels more likely wet than not, for display
             for b in range(10):
-                hidden_b = int((hidden & (bins == b)).sum())
+                in_b = hidden & (bins == b)
+                hidden_b = int(in_b.sum())
                 if not hidden_b:
                     continue
                 visible_b = m.valid & (bins == b)
                 n = int(visible_b.sum())
                 share = (m.mask & visible_b).sum() / n if n else (b + 0.5) / 10
                 estimate += hidden_b * float(share)
+                if share >= 0.5:
+                    likely |= in_b
             p.filled_km2[name] = estimate * pixel_area_km2
+            if frames and name in p.frames:
+                # Observed pixels in the mask colour, estimated ones (under clouds) paler.
+                # Islands stay dry: pixels never or rarely wet have a low occurrence.
+                rgba = mask_rgba(m.mask, spec.colour)
+                rgba[likely] = (*_paler(spec.colour), 150)
+                path = p.frames[name].with_name(p.frames[name].stem + "_filled.png")
+                _save_png(rgba, path)
+                p.frames[f"{name}_filled"] = path
 
 
 def flag_outliers(points: list[SeriesPoint], name: str) -> None:

@@ -1,14 +1,18 @@
-"""Timeline page: one mask per pass on a map, a slider to move through the dates.
+"""Timeline page: the satellite photo and the mask of each pass on a map, a slider to move
+through the dates.
 
-The frames are the mask images already computed by the series (no extra download). They go
-in a folder next to the page, not inside it, so a long series stays light to open. Each frame
-is shrunk to at most MAX_FRAME_PX on its longest side for display; the areas shown are the
-ones measured at full 10 m resolution.
+Mask frames are the images already computed by the series; under clouds, the pixels
+estimated as wet are drawn paler. Photos are small true-colour previews read from the
+files' reduced-resolution copies (a few hundred kB per pass). Everything goes in a folder
+next to the page, so a long series stays light to open. Frames are shrunk to at most
+MAX_FRAME_PX for display; the areas shown are the ones measured on the full grid.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from sinon.aoi import AOI
@@ -31,22 +35,45 @@ def _shrink(src: Path, dst: Path) -> None:
         im.save(dst, optimize=True)
 
 
+def _photos(points, backend, aoi, cache_dir, workers) -> dict:
+    """Preview photo of each pass, downloaded in parallel; a pass without one is skipped."""
+    from sinon.data.fetch import fetch_preview
+
+    def one(p):
+        try:
+            return p.day, fetch_preview(p.scenes, backend, aoi, cache_dir)
+        except (OSError, ValueError, KeyError, RuntimeError, NotImplementedError):
+            # a missing photo must not cost the whole page
+            return p.day, None
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        return dict(pool.map(one, [p for p in points if p.scenes]))
+
+
 def make_timeline(points, mask: str, aoi: AOI, bounds: tuple[float, float, float, float],
-                  out_dir: Path, stem: str, title: str) -> Path:
+                  out_dir: Path, stem: str, title: str, *, backend=None,
+                  cache_dir: Path | None = None, workers: int = 4) -> Path:
     """Write <out_dir>/<stem>_timeline.html and its frames in <out_dir>/<stem>_frames/.
-    `points` are SeriesPoint objects carrying the path of their mask image in `frames`."""
+    `points` are SeriesPoint objects carrying the path of their mask image in `frames`.
+    With a `backend` and a `cache_dir`, the photo of each pass is added."""
     frames_dir = out_dir / f"{stem}_frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
+    photos = _photos(points, backend, aoi, cache_dir, workers) if backend and cache_dir else {}
     rows = []
     for p in points:
-        src = p.frames.get(mask)
+        src = p.frames.get(f"{mask}_filled") or p.frames.get(mask)
         if src is None or not Path(src).exists():
             continue
         name = f"{p.day:%Y%m%d}_{mask}.png"
         _shrink(Path(src), frames_dir / name)
+        photo = None
+        if photos.get(p.day):
+            photo = f"{frames_dir.name}/{p.day:%Y%m%d}_photo.jpg"
+            shutil.copyfile(photos[p.day], out_dir / photo)
         rows.append({
             "date": p.day.isoformat(),
             "frame": f"{frames_dir.name}/{name}",
+            "photo": photo,
             "filled": round(p.filled_km2.get(mask, p.areas_km2[mask]), 3),
             "observed": round(p.areas_km2[mask], 3),
             "visible": round(p.valid_fraction, 3),
@@ -95,10 +122,13 @@ _TEMPLATE = """<!DOCTYPE html>
 <div id="controls">
   <button id="play" title="Space">▶ Play</button>
   <input id="slider" type="range" min="0" value="0" step="1">
-  <label>Opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.75"></label>
+  <label><input id="showPhoto" type="checkbox" checked> Photo of the day</label>
+  <label><input id="showMask" type="checkbox" checked> Mask</label>
+  <label>Mask opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.6"></label>
 </div>
 <div id="chart"></div>
-<footer>Mask: __MASK__ (visible pixels; areas include the estimate for hidden pixels).
+<footer>Mask: __MASK__. Bright colour = seen by the satellite; pale colour = hidden by clouds,
+estimated from how often each pixel was wet over the series (islands stay dry).
 Arrow keys step through the dates. Contains modified Copernicus Sentinel data.
 Imagery basemap: Esri, Maxar, Earthstar Geographics.</footer>
 <script>
@@ -108,8 +138,20 @@ L.tileLayer("__TILES__", { maxZoom: 18, attribution: "Esri, Maxar, Earthstar Geo
   .addTo(map);
 L.geoJSON(AOI, { style: { color: "#ffd400", weight: 2, fill: false } }).addTo(map);
 map.fitBounds(BOUNDS);
-DATA.forEach(d => { const img = new Image(); img.src = d.frame; });  // preload
-const overlay = L.imageOverlay(DATA[0].frame, BOUNDS, { opacity: 0.75 }).addTo(map);
+DATA.forEach(d => [d.frame, d.photo].forEach(src => {
+  if (src) { const img = new Image(); img.src = src; }  // preload
+}));
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+const photo = L.imageOverlay(DATA[0].photo || BLANK, BOUNDS).addTo(map);
+const overlay = L.imageOverlay(DATA[0].frame, BOUNDS, { opacity: 0.6 }).addTo(map);
+const showPhoto = document.getElementById("showPhoto"), showMask = document.getElementById("showMask");
+if (!DATA.some(d => d.photo)) { showPhoto.checked = false; showPhoto.disabled = true; }
+function layers() {
+  showPhoto.checked ? photo.addTo(map) : photo.remove();
+  showMask.checked ? overlay.addTo(map) : overlay.remove();
+}
+showPhoto.addEventListener("change", layers);
+showMask.addEventListener("change", layers);
 const slider = document.getElementById("slider"), readout = document.getElementById("readout");
 slider.max = DATA.length - 1;
 
@@ -135,6 +177,7 @@ function show(i) {
   const d = DATA[i];
   slider.value = i;
   overlay.setUrl(d.frame);
+  photo.setUrl(d.photo || BLANK);
   cursor.setAttribute("x1", x(i)); cursor.setAttribute("x2", x(i));
   readout.innerHTML = `<b>${d.date}</b> &nbsp; <b>${d.filled.toFixed(2)} km²</b>
     &nbsp; observed ${d.observed.toFixed(2)} km², ${(100 * d.visible).toFixed(0)} % visible

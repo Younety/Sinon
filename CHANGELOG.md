@@ -24,6 +24,9 @@
   `--buffer` grows the outline, and a warning flags an outline that cuts off the lake.
 - `sinon series` writes a timeline page: map with a date slider, play button and the series
   below; frames are the mask images already computed (no extra download).
+- Timeline: satellite photo of each pass under the mask (small previews read from the files'
+  overviews), water estimated under clouds drawn paler, photo/mask toggles; also written by
+  `sinon validate`.
 - Areas straddling two Sentinel-2 tiles: the tiles of the same pass are merged pixel by pixel,
   instead of rejecting every pass (large reservoirs such as La Serena were unusable).
 - `sinon validate` summarises why passes were rejected.

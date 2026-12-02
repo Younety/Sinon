@@ -428,8 +428,10 @@ def series(
         from sinon.data.fetch import Grid
         from sinon.report.timeline import make_timeline
 
+        typer.echo("Timeline: downloading a small photo of each kept pass...")
         page = make_timeline(points, mask[0], aoi, Grid.for_bbox(aoi.bbox).bounds, out_dir,
-                             stem, f"SinoN — {short_name} — {mask[0]}")
+                             stem, f"SinoN — {short_name} — {mask[0]}", backend=be,
+                             cache_dir=cache_dir / "clips", workers=min(max(workers, 1), 8))
     typer.echo(f"CSV   : {csv_path}\nChart : {png_path or '-'}\n"
                f"JSON  : {out_dir / (stem + '.json')}\nMap   : {page or '-'}")
     to_open = page or png_path
@@ -511,6 +513,9 @@ def validate(
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
     out_dir: Path = typer.Option(Path("outputs"), help="Where chart and JSON go"),
     open_chart: bool = typer.Option(True, "--open/--no-open", help="Open the chart"),
+    timeline: bool = typer.Option(
+        True, "--timeline/--no-timeline", help="Map with a date slider and daily photos"
+    ),
 ) -> None:
     """Compare the satellite water area of a Spanish reservoir with its official weekly
     storage: overlay chart, scatter plot, Spearman and Pearson correlations."""
@@ -593,7 +598,17 @@ def validate(
     except ImportError:
         png = None
         typer.echo('matplotlib is missing, chart skipped: pip install -e ".[dev]"', err=True)
-    typer.echo(f"Chart : {png or '-'}\nJSON  : {out_dir / (stem + '.json')}")
+    page = None
+    if timeline and points:
+        from sinon.data.fetch import Grid
+        from sinon.report.timeline import make_timeline
+
+        typer.echo("Timeline: downloading a small photo of each kept pass...")
+        page = make_timeline(points, "water", aoi, Grid.for_bbox(aoi.bbox).bounds, out_dir,
+                             stem, f"SinoN — {name} — water", backend=be,
+                             cache_dir=cache_dir / "clips", workers=min(max(workers, 1), 8))
+    typer.echo(f"Chart : {png or '-'}\nJSON  : {out_dir / (stem + '.json')}\n"
+               f"Map   : {page or '-'}")
     if open_chart and png:
         import webbrowser
 

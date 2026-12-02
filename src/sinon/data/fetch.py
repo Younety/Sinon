@@ -261,6 +261,48 @@ def _save_png(rgba, path: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+PREVIEW_MAX_PX = 1600
+
+
+def fetch_preview(scenes: SceneRef | Sequence[SceneRef], backend: DataBackend,
+                  area: AOI | BBox, out_dir: Path, *, refresh: bool = False,
+                  max_px: int = PREVIEW_MAX_PX) -> Path:
+    """True-colour JPEG of the area's bounding box, at most `max_px` on its longest side,
+    adjacent tiles merged. Read from the file's reduced-resolution copies, so it costs a few
+    hundred kB per pass, whatever the size of the area."""
+    import numpy as np
+    from PIL import Image
+
+    scenes = _as_list(scenes)
+    aoi = _as_aoi(area)
+    full = Grid.for_bbox(aoi.bbox)
+    res = max(RESOLUTION_M, RESOLUTION_M * max(full.width, full.height) / max_px)
+    grid = Grid.for_bbox(aoi.bbox, res)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{_stem(scenes, aoi, res)}_preview.jpg"
+    if not refresh and path.exists():
+        return path
+    rgb = None
+    for sc in scenes:
+        key = VISUAL_ASSET.get(sc.collection)
+        if key is None or key not in sc.assets:
+            raise NotImplementedError(f"no visual preview for {sc.collection}")
+        data = _read_on_grid(backend.sign(sc.assets[key], sc.collection), grid)[:3]
+        if rgb is None:
+            rgb = data.copy()
+            continue
+        empty = ~rgb.any(axis=0) & data.any(axis=0)
+        rgb[:, empty] = data[:, empty]
+    tmp = _tmp_name(path)
+    try:
+        Image.fromarray(np.moveaxis(rgb, 0, -1).astype("uint8")).save(tmp, format="JPEG",
+                                                                      quality=85)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path
+
+
 def fetch_clip(scene: SceneRef, backend: DataBackend, area: AOI | BBox, out_dir: Path,
                *, refresh: bool = False) -> Clip:
     """True-colour clip of the area; pixels outside the AOI or without data are transparent."""

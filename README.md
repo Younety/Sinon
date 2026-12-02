@@ -82,8 +82,10 @@ water in the rest of the series, flags outliers, and writes a CSV, a chart and a
 passes left out are listed with the reason.
 
 It also writes a map with a date slider (`outputs/series_…_timeline.html`): drag it, or press
-Play, to watch the area change pass after pass, with the measured area of each date and the
-series below. `--no-timeline` skips it.
+Play, to watch the area change pass after pass, on the satellite photo of each date, with the
+measured area and the series below. Water hidden by clouds is drawn paler: it is estimated
+from how often each pixel was wet over the series, so islands stay dry. The photos are small
+previews (a few hundred kB per pass). `sinon validate` writes the same page. `--no-timeline` skips it.
 
 Large areas are measured on a coarser grid (20 m above about 400 km² of bounding box, then
 40 m, 80 m), read from the reduced-resolution copies stored in the Sentinel-2 files: four

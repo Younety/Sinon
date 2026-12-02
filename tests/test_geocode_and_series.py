@@ -202,9 +202,26 @@ def test_timeline_page_lists_every_kept_pass(make_tile, tmp_path):
     points, _, _ = build_series(FakeBackend(scenes), AREA, date(2026, 5, 1), date(2026, 5, 31),
                                 ["water"], tmp_path / "clips")
     page = make_timeline(points, "water", AREA, Grid.for_bbox(AREA.bbox).bounds, tmp_path,
-                         "series_test", "test")
+                         "series_test", "test", backend=FakeBackend(scenes),
+                         cache_dir=tmp_path / "clips")
     html = page.read_text(encoding="utf-8")
     data = _json.loads(html.split("const DATA = ")[1].split(", AOI =")[0])
     assert [d["date"] for d in data] == ["2026-05-02", "2026-05-12", "2026-05-22"]
     assert data[2]["filled"] > data[0]["filled"]
     assert all((tmp_path / d["frame"]).exists() for d in data)
+    assert all(d["photo"] and (tmp_path / d["photo"]).exists() for d in data)
+
+
+def test_estimated_pixels_drawn_paler_islands_stay_dry(make_tile, tmp_path):
+    from PIL import Image
+
+    clear = [s2(make_tile(water_until=0.7), d, sid=f"CLEAR{d}") for d in (2, 12, 22)]
+    half_cloudy = s2(make_tile(water_until=0.7, cloud_rows=600), 17, sid="HALF")
+    points, _, _ = build_series(FakeBackend(clear + [half_cloudy]), AREA, date(2026, 5, 1),
+                                date(2026, 5, 31), ["water"], tmp_path, min_valid=0.3)
+    half = next(p for p in points if p.scene_id == "HALF")
+    img = np.asarray(Image.open(half.frames["water_filled"]))
+    alpha = img[..., 3]
+    assert (alpha == 150).any()  # pale, estimated water under the cloud
+    assert (alpha == 170).any()  # observed water
+    assert (alpha == 0).any()  # dry land (east side, never wet) left empty
