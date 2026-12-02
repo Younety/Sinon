@@ -1,0 +1,18 @@
+.env
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Raw imagery and caches never go in the repo
+*.tif
+*.tiff
+*.nc
+*.SAFE/
+cache/
+outputs/
+.ipynb_checkpoints/

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+# "sinon" is already taken on PyPI, hence the distribution name; the import name stays `sinon`.
+name = "sinon-eo"
+version = "0.1.0.dev0"
+description = "Macro-economic indicators from open Earth-observation data, with an LLM agent that writes the report."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Paul (Younety)" }]
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+eo = ["openeo>=0.30", "xarray>=2024.1", "rioxarray>=0.15"]
+db = ["psycopg[binary]>=3.1", "geoalchemy2>=0.15", "sqlalchemy>=2.0"]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+sinon = "sinon.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sinon"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
