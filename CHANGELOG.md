@@ -22,6 +22,11 @@
 - `sinon validate`: satellite water area vs. official storage for a reservoir found by name;
   Spearman and Pearson correlations, overlay chart and scatter plot, JSON output.
   `--buffer` grows the outline, and a warning flags an outline that cuts off the lake.
+- `sinon series` writes a timeline page: map with a date slider, play button and the series
+  below; frames are the mask images already computed (no extra download).
+- Areas straddling two Sentinel-2 tiles: the tiles of the same pass are merged pixel by pixel,
+  instead of rejecting every pass (large reservoirs such as La Serena were unusable).
+- `sinon validate` summarises why passes were rejected.
 - Catalogue searches follow the STAC "next" pages: long periods are no longer cut to the
   latest 100 scenes (default cap raised to 1000).
 

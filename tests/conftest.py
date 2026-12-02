@@ -36,12 +36,12 @@ def make_tile(tmp_path):
         path = tmp_path / f"{counter['n']}_{name}.tif"
         profile = {"driver": "GTiff", "width": TILE_SIZE, "height": TILE_SIZE,
                    "count": data.shape[0], "dtype": data.dtype, "crs": "EPSG:32631",
-                   "transform": from_origin(*UTM_ORIGIN, 10, 10)}
+                   "transform": from_origin(*UTM_ORIGIN, 10, 10), "nodata": 0}
         with rasterio.open(path, "w", **profile) as dst:
             dst.write(data)
         return str(path)
 
-    def factory(water_until=0.5, snow_rows=0, cloud_rows=100):
+    def factory(water_until=0.5, snow_rows=0, cloud_rows=100, data_cols=(0.0, 1.0)):
         n, w = TILE_SIZE, int(TILE_SIZE * water_until)
         full = lambda v: np.full((1, n, n), 1000 + v, dtype="uint16")
         blue, green, red, nir = full(500), full(600), full(400), full(3000)
@@ -56,6 +56,11 @@ def make_tile(tmp_path):
                 band[0, rows, :] = 1000 + v
             scl[0, rows, :] = 11
         scl[0, :cloud_rows, :] = 9
+        # Columns outside `data_cols` hold no data (0), like the edge of a Sentinel-2 tile.
+        lo, hi = int(n * data_cols[0]), int(n * data_cols[1])
+        for band in (blue, green, red, nir, swir16, swir22, scl):
+            band[0, :, :lo] = 0
+            band[0, :, hi:] = 0
         rgb = np.zeros((3, n, n), dtype="uint8")
         rgb[0] = np.linspace(1, 255, n, dtype="uint8")[None, :]
         rgb[1], rgb[2] = 120, 90

@@ -9,6 +9,7 @@ result overlays exactly on web maps.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -108,14 +109,22 @@ def _gdal_env():
     )
 
 
-def coverage(scene: SceneRef, area: AOI | BBox) -> float:
-    """Share of the area of interest inside the scene's valid-data footprint (0 to 1)."""
-    if scene.geometry is None:
+def _as_list(scenes: SceneRef | Sequence[SceneRef]) -> list[SceneRef]:
+    return [scenes] if isinstance(scenes, SceneRef) else list(scenes)
+
+
+def coverage(scenes: SceneRef | Sequence[SceneRef], area: AOI | BBox) -> float:
+    """Share of the area of interest inside the valid-data footprint (0 to 1) of a scene, or
+    of several same-day scenes together (adjacent tiles of one pass)."""
+    scenes = _as_list(scenes)
+    if any(s.geometry is None for s in scenes):
         return 1.0  # unknown footprint: assume full coverage rather than discard the scene
     from shapely.geometry import shape
+    from shapely.ops import unary_union
 
     aoi = _as_aoi(area).shape
-    return shape(scene.geometry).intersection(aoi).area / aoi.area
+    footprint = unary_union([shape(s.geometry) for s in scenes])
+    return footprint.intersection(aoi).area / aoi.area
 
 
 def pick_scene(scenes: list[SceneRef], area: AOI | BBox | None = None) -> SceneRef:
@@ -168,8 +177,30 @@ def _inside(aoi: AOI, grid: Grid):
                          transform=grid.transform, invert=True)
 
 
-def _stem(scene: SceneRef, aoi: AOI) -> str:
-    return f"{scene.id}_{JsonCache.key(aoi.geometry)[:10]}"
+def _stem(scene: SceneRef | Sequence[SceneRef], aoi: AOI) -> str:
+    scenes = _as_list(scene)
+    extra = f"+{len(scenes) - 1}" if len(scenes) > 1 else ""
+    return f"{scenes[0].id}{extra}_{JsonCache.key(aoi.geometry)[:10]}"
+
+
+def _mosaic(scenes: list[SceneRef], backend: DataBackend, band: str, grid: Grid, aoi: AOI,
+            out_dir: Path, refresh: bool, convert=None):
+    """One band over the grid from several same-day tiles: each pixel from the first tile
+    that has data there (0 = no data). Each tile is cached on its own, so a tile shared by
+    two areas or two runs is read once. `convert(raw, scene)` is applied per tile, before
+    merging, because two tiles may need different corrections."""
+    out = None
+    for sc in scenes:
+        raw = _band(sc, backend, band, grid, out_dir / f"{_stem(sc, aoi)}_{band}.tif", refresh)
+        val = convert(raw, sc) if convert else raw
+        if out is None:
+            out, filled = val.copy(), raw != 0
+            continue
+        take = (raw != 0) & ~filled
+        out[take] = val[take]
+        filled |= take
+    return out, filled
+
 
 
 def _save_png(rgba, path: Path) -> None:
@@ -228,7 +259,8 @@ def _band(scene: SceneRef, backend: DataBackend, band: str, grid: Grid, cache_pa
     return data[0]
 
 
-def aoi_cloud_free_fraction(scene: SceneRef, backend: DataBackend, area: AOI | BBox,
+def aoi_cloud_free_fraction(scene: SceneRef | Sequence[SceneRef], backend: DataBackend,
+                            area: AOI | BBox,
                             out_dir: Path, *, refresh: bool = False) -> float | None:
     """Cloud-free share of the AOI from the scene classification layer alone: one small 20 m
     band, so a cloudy pass can be rejected before the other bands are downloaded.
@@ -239,8 +271,7 @@ def aoi_cloud_free_fraction(scene: SceneRef, backend: DataBackend, area: AOI | B
     grid = Grid.for_bbox(aoi.bbox)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        scl = _band(scene, backend, "scl", grid, out_dir / f"{_stem(scene, aoi)}_scl.tif",
-                    refresh)
+        scl, _ = _mosaic(_as_list(scene), backend, "scl", grid, aoi, out_dir, refresh)
     except KeyError:
         return None
     inside = _inside(aoi, grid)
@@ -248,9 +279,11 @@ def aoi_cloud_free_fraction(scene: SceneRef, backend: DataBackend, area: AOI | B
     return float(valid.sum() / max(inside.sum(), 1))
 
 
-def fetch_masks(scene: SceneRef, backend: DataBackend, area: AOI | BBox, masks: list[str],
+def fetch_masks(scene: SceneRef | Sequence[SceneRef], backend: DataBackend, area: AOI | BBox,
+                masks: list[str],
                 out_dir: Path, *, refresh: bool = False) -> list[MaskResult]:
-    """Compute masks over the AOI; clouds, shadows and pixels outside the AOI excluded."""
+    """Compute masks over the AOI; clouds, shadows and pixels outside the AOI excluded.
+    `scene` may be several same-day scenes (adjacent tiles of one pass), merged per band."""
     from sinon.analysis.indices import (
         MASKS,
         boa_offset,
@@ -263,7 +296,8 @@ def fetch_masks(scene: SceneRef, backend: DataBackend, area: AOI | BBox, masks: 
     unknown = [m for m in masks if m not in MASKS]
     if unknown:
         raise ValueError(f"unknown mask(s) {unknown}; see `sinon masks` for the list")
-    if scene.collection != SENTINEL_2_L2A:
+    scenes = _as_list(scene)
+    if any(sc.collection != SENTINEL_2_L2A for sc in scenes):
         raise NotImplementedError("masks need Sentinel-2 L2A")
 
     aoi = _as_aoi(area)
@@ -273,17 +307,21 @@ def fetch_masks(scene: SceneRef, backend: DataBackend, area: AOI | BBox, masks: 
     # Every mask needs at least one band to know where data exists.
     needed = sorted({b for m in masks for b in MASKS[m].bands} or {"green"})
 
-    offset = boa_offset(scene.properties)
-    raw = {b: _band(scene, backend, b, grid, out_dir / f"{stem}_{b}.tif", refresh)
-           for b in needed}
-    bands = {b: reflectance(v, offset) for b, v in raw.items()}
+    def to_reflectance(raw, sc):
+        return reflectance(raw, boa_offset(sc.properties))
+
+    bands, has_data = {}, None
+    for b in needed:
+        bands[b], filled = _mosaic(scenes, backend, b, grid, aoi, out_dir, refresh,
+                                   to_reflectance)
+        has_data = filled if has_data is None else has_data
     try:
-        scl = _band(scene, backend, "scl", grid, out_dir / f"{stem}_scl.tif", refresh)
+        scl, _ = _mosaic(scenes, backend, "scl", grid, aoi, out_dir, refresh)
     except KeyError:
         scl = None  # no classification layer: clouds cannot be screened out
 
     inside = _inside(aoi, grid)
-    usable = inside & (next(iter(raw.values())) != 0)
+    usable = inside & has_data
     n_inside = max(int(inside.sum()), 1)
 
     results = []

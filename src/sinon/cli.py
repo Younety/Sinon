@@ -348,10 +348,14 @@ def series(
     backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
     out_dir: Path = typer.Option(Path("outputs"), help="Where CSV, chart and JSON go"),
-    open_chart: bool = typer.Option(True, "--open/--no-open", help="Open the chart"),
+    open_chart: bool = typer.Option(True, "--open/--no-open", help="Open the result"),
+    timeline: bool = typer.Option(
+        True, "--timeline/--no-timeline", help="Map with a date slider (first mask)"
+    ),
     refresh: bool = typer.Option(False, help="Ignore the local cache"),
 ) -> None:
-    """Measure mask areas on every usable pass over a period: CSV + chart + JSON.
+    """Measure mask areas on every usable pass over a period: CSV + chart + JSON, and a map
+    with a slider to watch the first mask change over time.
 
     Each new pass downloads only the bands of the area (a few MB); passes already
     processed come from the cache, so extending a series only fetches the new dates.
@@ -413,11 +417,20 @@ def series(
         "rejected": [{"date": r.day.isoformat(), "scene": r.scene_id, "reason": r.reason}
                      for r in rejected],
     }, indent=2), encoding="utf-8")
-    typer.echo(f"CSV   : {csv_path}\nChart : {png_path or '-'}\nJSON  : {out_dir / (stem + '.json')}")
-    if open_chart and png_path:
+    page = None
+    if timeline:
+        from sinon.data.fetch import Grid
+        from sinon.report.timeline import make_timeline
+
+        page = make_timeline(points, mask[0], aoi, Grid.for_bbox(aoi.bbox).bounds, out_dir,
+                             stem, f"SinoN — {short_name} — {mask[0]}")
+    typer.echo(f"CSV   : {csv_path}\nChart : {png_path or '-'}\n"
+               f"JSON  : {out_dir / (stem + '.json')}\nMap   : {page or '-'}")
+    to_open = page or png_path
+    if open_chart and to_open:
         import webbrowser
 
-        webbrowser.open(png_path.resolve().as_uri())
+        webbrowser.open(to_open.resolve().as_uri())
 
 
 reference_app = typer.Typer(help="Official reference data used to validate SinoN.")
@@ -457,6 +470,17 @@ def reference_search(
         last = data[h][-1]
         typer.echo(f"{h:<30} capacity {last.capacity_hm3:8.0f} hm³   "
                    f"last {last.day}: {last.volume_hm3:7.0f} hm³ ({last.fill_ratio:.0%})")
+
+
+def _summarise_rejections(rejected) -> None:
+    """Reasons for rejected passes, grouped (e.g. 'covers only … of the area: 12')."""
+    import re
+    from collections import Counter
+
+    if not rejected:
+        return
+    counts = Counter(re.sub(r"\d+%", "…", r.reason) for r in rejected)
+    typer.echo("Rejected passes: " + "; ".join(f"{k} ×{n}" for k, n in counts.most_common()))
 
 
 @app.command()
@@ -525,6 +549,7 @@ def validate(
         max_scenes=max_scenes, workers=min(max(workers, 1), 8), progress=progress)
     if truncated:
         typer.echo("Catalogue limit reached: shorten the period or raise --max-scenes.", err=True)
+    _summarise_rejections(rejected)
     pairs = match(points, readings)
     sc = score(pairs)
     if points:

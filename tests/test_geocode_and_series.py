@@ -159,3 +159,52 @@ def test_outliers_are_flagged_not_removed():
     flag_outliers(pts, "water")
     assert [p.outlier["water"] for p in pts] == [False] * 4 + [True] + [False] * 3
     assert len(pts) == len(values)
+
+
+def test_area_across_two_tiles_is_merged(make_tile, tmp_path):
+    whole = make_tile(water_until=0.7)
+    # Same pass, two adjacent tiles: each holds data on one side of x = 4.35.
+    west_tile = make_tile(water_until=0.7, data_cols=(0.0, 0.5))
+    east_tile = make_tile(water_until=0.7, data_cols=(0.5, 1.0))
+    edge = _tile_column_lon(0.5)
+    west_fp = {"type": "Polygon", "coordinates": [[[3, 51], [edge, 51], [edge, 53], [3, 53],
+                                                   [3, 51]]]}
+    east_fp = {"type": "Polygon", "coordinates": [[[edge, 51], [6, 51], [6, 53], [edge, 53],
+                                                   [edge, 51]]]}
+    w = s2(west_tile, 9, sid="WEST", geometry=west_fp)
+    e = s2(east_tile, 9, sid="EAST", geometry=east_fp)
+    ref = s2(whole, 19, sid="WHOLE")
+    points, rejected, _ = build_series(FakeBackend([w, e, ref]), AREA, date(2026, 5, 1),
+                                       date(2026, 5, 31), ["water"], tmp_path)
+    assert not rejected
+    merged, single = points
+    assert set(merged.scene_id.split("+")) == {"WEST", "EAST"}
+    assert merged.areas_km2["water"] == pytest.approx(single.areas_km2["water"], rel=0.01)
+    assert merged.valid_fraction == pytest.approx(single.valid_fraction, rel=0.01)
+
+
+def _tile_column_lon(frac):
+    """Longitude of a column of the synthetic tile, at the latitude of AREA."""
+    from rasterio.warp import transform
+
+    x = 585000 + frac * 1200 * 10  # UTM_ORIGIN and TILE_SIZE of conftest.make_tile
+    (lon,), _ = transform("EPSG:32631", "EPSG:4326", [x], [5760000 - 5000])
+    return lon
+
+
+def test_timeline_page_lists_every_kept_pass(make_tile, tmp_path):
+    import json as _json
+
+    from sinon.data.fetch import Grid
+    from sinon.report.timeline import make_timeline
+
+    scenes = [s2(make_tile(water_until=f), d) for f, d in ((0.5, 2), (0.6, 12), (0.8, 22))]
+    points, _, _ = build_series(FakeBackend(scenes), AREA, date(2026, 5, 1), date(2026, 5, 31),
+                                ["water"], tmp_path / "clips")
+    page = make_timeline(points, "water", AREA, Grid.for_bbox(AREA.bbox).bounds, tmp_path,
+                         "series_test", "test")
+    html = page.read_text(encoding="utf-8")
+    data = _json.loads(html.split("const DATA = ")[1].split(", AOI =")[0])
+    assert [d["date"] for d in data] == ["2026-05-02", "2026-05-12", "2026-05-22"]
+    assert data[2]["filled"] > data[0]["filled"]
+    assert all((tmp_path / d["frame"]).exists() for d in data)

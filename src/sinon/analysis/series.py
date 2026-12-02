@@ -2,7 +2,8 @@
 
 Three safeguards make the series trustworthy:
 
-1. A pass is kept only if the scene covers the whole area and enough of it can be judged
+1. A pass is kept only if its scenes cover the whole area (adjacent tiles of the same pass
+   are merged when the area straddles a tile edge) and enough of it can be judged
    (cloud-free, not snow-covered for the water mask). Rejected passes are listed with the
    reason, so the series can be audited.
 2. Gaps (clouds, ice) inside kept passes are filled from the series itself: each pixel's
@@ -43,6 +44,7 @@ class SeriesPoint:
     areas_km2: dict[str, float] = field(default_factory=dict)  # observed pixels only
     filled_km2: dict[str, float] = field(default_factory=dict)  # gaps estimated
     outlier: dict[str, bool] = field(default_factory=dict)
+    frames: dict[str, Path] = field(default_factory=dict)  # mask image of each pass
 
 
 @dataclass(frozen=True)
@@ -65,22 +67,51 @@ def best_per_day(scenes: list[SceneRef], aoi: AOI) -> list[SceneRef]:
     return [by_day[d] for d in sorted(by_day)]
 
 
-def _process(scene, backend, aoi, masks, cache_dir, min_valid, refresh):
+def passes_per_day(scenes: list[SceneRef], aoi: AOI, full: float = 0.99) -> list[list[SceneRef]]:
+    """One pass per day: the scene covering most of the area, plus, when that is not all of
+    it, the other tiles of that day that add coverage (a large lake often straddles two
+    Sentinel-2 tiles, 110 km wide, so no single tile ever covers it)."""
+    def rank(s: SceneRef):
+        return (coverage(s, aoi), -(s.cloud_cover if s.cloud_cover is not None else 100))
+
+    by_day: dict[date, list[SceneRef]] = {}
+    for s in scenes:
+        by_day.setdefault(s.acquired_at.date(), []).append(s)
+    passes = []
+    for d in sorted(by_day):
+        pool = sorted(by_day[d], key=rank, reverse=True)
+        chosen = [pool[0]]
+        for s in pool[1:]:
+            current = coverage(chosen, aoi)
+            if current >= full:
+                break
+            if coverage([*chosen, s], aoi) > current + 0.005:
+                chosen.append(s)
+        passes.append(chosen)
+    return passes
+
+
+def _process(scenes, backend, aoi, masks, cache_dir, min_valid, refresh):
+    scene = scenes[0]
     d = scene.acquired_at.date()
-    cov = coverage(scene, aoi)
+    ids = "+".join(s.id for s in scenes)
+    cov = coverage(scenes, aoi)
     if cov < 0.99:
-        return Rejected(d, scene.id, f"covers only {cov:.0%} of the area"), None
+        return Rejected(d, ids, f"covers only {cov:.0%} of the area"), None
     # Cheap check first: the classification band alone tells whether the area is clear.
-    clear = aoi_cloud_free_fraction(scene, backend, aoi, cache_dir, refresh=refresh)
+    clear = aoi_cloud_free_fraction(scenes, backend, aoi, cache_dir, refresh=refresh)
     if clear is not None and clear < min_valid:
-        return Rejected(d, scene.id, f"only {clear:.0%} of the area cloud-free"), None
-    results = fetch_masks(scene, backend, aoi, masks, cache_dir, refresh=refresh)
+        return Rejected(d, ids, f"only {clear:.0%} of the area cloud-free"), None
+    results = fetch_masks(scenes, backend, aoi, masks, cache_dir, refresh=refresh)
     main = next((r for r in results if r.name != "clouds"), results[0])
     if main.valid_fraction < min_valid:
-        return Rejected(d, scene.id, f"only {main.valid_fraction:.0%} of the area judgeable "
+        return Rejected(d, ids, f"only {main.valid_fraction:.0%} of the area judgeable "
                                      f"for {main.name} (clouds, snow or ice)"), None
-    point = SeriesPoint(d, scene.id, scene.cloud_cover, main.valid_fraction,
-                        {r.name: r.area_km2 for r in results})
+    clouds = [s.cloud_cover for s in scenes if s.cloud_cover is not None]
+    point = SeriesPoint(d, ids, sum(clouds) / len(clouds) if clouds else None,
+                        main.valid_fraction,
+                        {r.name: r.area_km2 for r in results},
+                        frames={r.name: r.png_path for r in results})
     return point, results
 
 
@@ -150,7 +181,7 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
     scenes = backend.search(SENTINEL_2_L2A, aoi.bbox, start, end,
                             max_cloud_cover=max_cloud, limit=max_scenes)
     truncated = len(scenes) >= max_scenes
-    candidates = best_per_day(scenes, aoi)
+    candidates = passes_per_day(scenes, aoi)
     kept, rejected = [], []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = {pool.submit(_process, s, backend, aoi, masks, cache_dir, min_valid,
@@ -158,7 +189,7 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
         for i, fut in enumerate(as_completed(futures), 1):
             outcome, results = fut.result()
             if progress:
-                progress(i, len(candidates), futures[fut], outcome)
+                progress(i, len(candidates), futures[fut][0], outcome)
             if results is None:
                 rejected.append(outcome)
             else:

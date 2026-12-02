@@ -1,5 +1,7 @@
 # SinoN
 
+*Named after Sinon, the Greek spy who convinced Troy to let the wooden horse inside its walls. This one gathers its intelligence from free satellite images.*
+
 SinoN measures what happens on the ground from free satellite imagery (Copernicus Sentinel-2):
 the water area of a reservoir over time, the change between two periods, the extent of snow,
 vegetation, burnt or built-up land in any area you choose. Every figure comes with a map, a chart
@@ -78,6 +80,11 @@ Measures the masks on every usable pass (at least 70 % of the area visible: no c
 water, no snow or ice), estimates the hidden part of each pass from how often each pixel was
 water in the rest of the series, flags outliers, and writes a CSV, a chart and a JSON file. The
 passes left out are listed with the reason.
+
+It also writes a map with a date slider (`outputs/series_…_timeline.html`): drag it, or press
+Play, to watch the area change pass after pass, with the measured area of each date and the
+series below. `--no-timeline` skips it. An area that straddles two satellite tiles is handled:
+the tiles of the same pass are merged.
 
 ### Validation against official data
 
