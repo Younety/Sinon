@@ -41,7 +41,7 @@ def make_tile(tmp_path):
             dst.write(data)
         return str(path)
 
-    def factory(water_until=0.5, snow_rows=0):
+    def factory(water_until=0.5, snow_rows=0, cloud_rows=100):
         n, w = TILE_SIZE, int(TILE_SIZE * water_until)
         full = lambda v: np.full((1, n, n), 1000 + v, dtype="uint16")
         blue, green, red, nir = full(500), full(600), full(400), full(3000)
@@ -55,7 +55,7 @@ def make_tile(tmp_path):
                             (swir16, 1500), (swir22, 1300)):
                 band[0, rows, :] = 1000 + v
             scl[0, rows, :] = 11
-        scl[0, :100, :] = 9
+        scl[0, :cloud_rows, :] = 9
         rgb = np.zeros((3, n, n), dtype="uint8")
         rgb[0] = np.linspace(1, 255, n, dtype="uint8")[None, :]
         rgb[1], rgb[2] = 120, 90

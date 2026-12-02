@@ -98,6 +98,13 @@ def _gdal_env():
         GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",  # avoids listing remote "directories"
         AWS_NO_SIGN_REQUEST="YES",
         CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff,.TIF,.jp2",
+        # Fewer, larger HTTP requests: merge adjacent byte ranges, ask several per request,
+        # reuse connections (HTTP/2) and keep recently read blocks in memory.
+        GDAL_HTTP_MERGE_CONSECUTIVE_RANGES="YES",
+        GDAL_HTTP_MULTIRANGE="YES",
+        GDAL_HTTP_VERSION="2",
+        VSI_CACHE="TRUE",
+        VSI_CACHE_SIZE=str(64 * 1024 * 1024),
     )
 
 
@@ -221,11 +228,37 @@ def _band(scene: SceneRef, backend: DataBackend, band: str, grid: Grid, cache_pa
     return data[0]
 
 
+def aoi_cloud_free_fraction(scene: SceneRef, backend: DataBackend, area: AOI | BBox,
+                            out_dir: Path, *, refresh: bool = False) -> float | None:
+    """Cloud-free share of the AOI from the scene classification layer alone: one small 20 m
+    band, so a cloudy pass can be rejected before the other bands are downloaded.
+    Returns None when the scene has no classification layer."""
+    from sinon.analysis.indices import valid_pixels
+
+    aoi = _as_aoi(area)
+    grid = Grid.for_bbox(aoi.bbox)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        scl = _band(scene, backend, "scl", grid, out_dir / f"{_stem(scene, aoi)}_scl.tif",
+                    refresh)
+    except KeyError:
+        return None
+    inside = _inside(aoi, grid)
+    valid = valid_pixels(scl, inside.shape) & inside & (scl != 0)
+    return float(valid.sum() / max(inside.sum(), 1))
+
+
 def fetch_masks(scene: SceneRef, backend: DataBackend, area: AOI | BBox, masks: list[str],
                 out_dir: Path, *, refresh: bool = False) -> list[MaskResult]:
     """Compute masks over the AOI; clouds, shadows and pixels outside the AOI excluded."""
-    from sinon.analysis.indices import MASKS, boa_offset, compute_mask, mask_rgba, reflectance
-    from sinon.analysis.indices import valid_pixels as cloud_free
+    from sinon.analysis.indices import (
+        MASKS,
+        boa_offset,
+        compute_mask,
+        judgeable,
+        mask_rgba,
+        reflectance,
+    )
 
     unknown = [m for m in masks if m not in MASKS]
     if unknown:
@@ -251,16 +284,16 @@ def fetch_masks(scene: SceneRef, backend: DataBackend, area: AOI | BBox, masks: 
 
     inside = _inside(aoi, grid)
     usable = inside & (next(iter(raw.values())) != 0)
-    valid = usable & cloud_free(scl, inside.shape)
-    valid_fraction = float(valid.sum() / max(inside.sum(), 1))
+    n_inside = max(int(inside.sum()), 1)
 
     results = []
     for name in masks:
         spec = MASKS[name]
+        valid = judgeable(spec, bands, scl, usable)
         mask = compute_mask(spec, bands, scl, usable)
         png = out_dir / f"{stem}_{name}.png"
         _save_png(mask_rgba(mask, spec.colour), png)
         results.append(MaskResult(name, png, float(mask.sum()) * grid.pixel_area_km2,
-                                  valid_fraction, grid.bounds, mask=mask,
-                                  valid=usable if spec.keeps_invalid else valid))
+                                  float(valid.sum() / n_inside), grid.bounds, mask=mask,
+                                  valid=valid))
     return results

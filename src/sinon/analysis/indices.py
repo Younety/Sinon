@@ -40,6 +40,9 @@ class MaskSpec:
     use_cases: tuple[str, ...]
     # Cloud masks look at the clouds themselves, so they must not drop cloudy pixels first.
     keeps_invalid: bool = False
+    # Pixels that cannot be judged for this mask, beyond clouds: e.g. a snow- or ice-covered
+    # lake is neither water nor dry land for the water mask. They count as gaps, not as zeros.
+    unknown: Callable[[dict[str, np.ndarray], np.ndarray | None], np.ndarray] | None = None
 
 
 def _scl_is(scl: np.ndarray | None, *classes: int) -> np.ndarray | bool:
@@ -92,7 +95,8 @@ def _clouds(b, scl):
 MASKS: dict[str, MaskSpec] = {m.name: m for m in (
     MaskSpec("water", "Open water (MNDWI, snow and bright surfaces removed)",
              ("green", "swir16", "nir"), _water, (30, 136, 229), "Xu 2006",
-             ("reservoirs", "floods", "drought", "ports")),
+             ("reservoirs", "floods", "drought", "ports"),
+             unknown=lambda b, scl: _scl_is(scl, SCL_SNOW) | _snow(b, scl)),
     MaskSpec("snow", "Snow and ice (NDSI)", ("green", "swir16", "nir"), _snow,
              (0, 229, 255), "Dozier 1989; Hall et al. 1995",
              ("snow", "hydropower", "mountains")),
@@ -137,14 +141,23 @@ def valid_pixels(scl: np.ndarray | None, shape: tuple[int, int]) -> np.ndarray:
     return ~np.isin(scl, SCL_INVALID)
 
 
+def judgeable(spec: MaskSpec, bands: dict[str, np.ndarray], scl: np.ndarray | None,
+              usable: np.ndarray) -> np.ndarray:
+    """Pixels where this mask can say yes or no: inside the AOI, with data, cloud-free
+    (unless the mask is about clouds), and not in the mask's own unknown class."""
+    keep = usable if spec.keeps_invalid else usable & valid_pixels(scl, usable.shape)
+    if spec.unknown is not None:
+        with np.errstate(invalid="ignore"):
+            keep = keep & ~np.asarray(spec.unknown(bands, scl), dtype=bool)
+    return keep
+
+
 def compute_mask(spec: MaskSpec, bands: dict[str, np.ndarray], scl: np.ndarray | None,
                  usable: np.ndarray) -> np.ndarray:
-    """`usable` = inside the AOI and with data; clouds are removed here unless the mask is
-    about clouds."""
-    keep = usable if spec.keeps_invalid else usable & valid_pixels(scl, usable.shape)
+    """`usable` = inside the AOI and with data."""
     with np.errstate(invalid="ignore"):
         result = np.asarray(spec.rule(bands, scl), dtype=bool)
-    return result & keep
+    return result & judgeable(spec, bands, scl, usable)
 
 
 def boa_offset(properties: dict) -> float:

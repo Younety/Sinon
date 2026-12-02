@@ -40,6 +40,36 @@ def sites_discover(
         typer.echo(f"{c.source_ref:<22} {c.lat:9.5f} {c.lon:10.5f}  {c.name}")
 
 
+def _resolve_aoi(bbox, aoi_file, place, place_index):
+    """Exactly one of --bbox, --aoi or --place defines the area of interest."""
+    from sinon.aoi import AOI
+
+    given = [x is not None for x in (bbox, aoi_file, place)]
+    if sum(given) != 1:
+        raise typer.BadParameter("give exactly one of --bbox, --aoi or --place")
+    if bbox is not None:
+        return AOI.from_bbox(BBox(*bbox))
+    if aoi_file is not None:
+        return AOI.from_geojson(aoi_file)
+    from sinon.geocode import geocode
+
+    places = geocode(place)
+    if not places:
+        raise typer.BadParameter(f"no place found for {place!r}; try `sinon place {place!r}`")
+    if place_index >= len(places):
+        raise typer.BadParameter(f"only {len(places)} result(s); see `sinon place {place!r}`")
+    chosen = places[place_index]
+    outline = "outline" if chosen.geometry and chosen.geometry.get("type") != "Point" else "box"
+    typer.echo(f"Place: {chosen.name} ({chosen.category}, {outline} from OpenStreetMap)")
+    if len(places) > 1 and place_index == 0:
+        typer.echo(f"  {len(places) - 1} other match(es): `sinon place {place!r}` to list them, "
+                   f"then --place-index N", err=True)
+    return chosen.to_aoi()
+
+
+PLACE_HELP = "Name of a place, e.g. 'Lac de Serre-Ponçon' (OpenStreetMap / Nominatim)"
+
+
 scenes_app = typer.Typer(help="Search satellite scenes in open catalogues.")
 app.add_typer(scenes_app, name="scenes")
 
@@ -77,8 +107,10 @@ def fetch(
     aoi_file: Path = typer.Option(
         None, "--aoi", help="GeoJSON polygon of the area of interest (draw it on geojson.io)"
     ),
+    place: str = typer.Option(None, help=PLACE_HELP),
+    place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
     mask: list[str] = typer.Option(
-        [], help="Index mask(s) to compute: water, snow, vegetation. Repeat for several."
+        [], help="Mask(s) to compute; see `sinon masks`. Repeat for several."
     ),
     collection: str = typer.Option("sentinel-2-l2a", help="Only sentinel-2-l2a has a preview yet"),
     max_cloud: float = typer.Option(20.0, help="Max cloud cover of the whole tile, in %"),
@@ -94,13 +126,10 @@ def fetch(
     Searches, OSM lookups and clips are cached in cache/: running the same command twice
     sends no new request to any server.
     """
-    from sinon.aoi import AOI
     from sinon.data.fetch import coverage, fetch_clip, fetch_masks, pick_scene
     from sinon.report.maps import Overlay, make_map
 
-    if (bbox is None) == (aoi_file is None):
-        raise typer.BadParameter("give either --bbox or --aoi")
-    aoi = AOI.from_geojson(aoi_file) if aoi_file else AOI.from_bbox(BBox(*bbox))
+    aoi = _resolve_aoi(bbox, aoi_file, place, place_index)
     area = aoi.bbox
 
     be = (get_backend(backend, refresh=refresh) if backend
@@ -193,6 +222,8 @@ def compare(
         None, help="west south east north, in degrees (or use --aoi)"
     ),
     aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the area"),
+    place: str = typer.Option(None, help=PLACE_HELP),
+    place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
     mask: list[str] = typer.Option(
         ["water"], help="Mask(s) to compare; see `sinon masks`. Repeat for several."
     ),
@@ -206,14 +237,11 @@ def compare(
     """Compare two periods on one HTML file: synchronised maps side by side, plus a change
     layer (green = appeared in B, red = disappeared) and areas in km²."""
     from sinon.analysis.compare import compare_masks
-    from sinon.aoi import AOI
     from sinon.data.backends import SENTINEL_2_L2A
     from sinon.data.fetch import Grid, _inside, fetch_clip, fetch_masks
     from sinon.report.maps import Overlay, make_compare_map
 
-    if (bbox is None) == (aoi_file is None):
-        raise typer.BadParameter("give either --bbox or --aoi")
-    aoi = AOI.from_geojson(aoi_file) if aoi_file else AOI.from_bbox(BBox(*bbox))
+    aoi = _resolve_aoi(bbox, aoi_file, place, place_index)
     be = (get_backend(backend, refresh=refresh) if backend
           else choose_backend(SENTINEL_2_L2A, refresh=refresh))
     clips_dir = cache_dir / "clips"
@@ -265,6 +293,131 @@ def compare(
         import webbrowser
 
         webbrowser.open(html.resolve().as_uri())
+
+
+@app.command("place")
+def place_search(
+    name: str = typer.Argument(..., help="Place name, e.g. 'Lac de Serre-Ponçon'"),
+    save: Path = typer.Option(None, help="Save the chosen match as a GeoJSON AOI file"),
+    index: int = typer.Option(0, help="Match to save with --save"),
+) -> None:
+    """Look a place up by name (OpenStreetMap) and list the matches."""
+    from sinon.geocode import geocode
+
+    places = geocode(name)
+    if not places:
+        typer.echo("No match. Try a more precise or a local-language name.")
+        raise typer.Exit(1)
+    for i, p in enumerate(places):
+        shape = p.geometry.get("type") if p.geometry else "box"
+        typer.echo(f"[{i}] {p.name}\n    {p.category}, {shape}, {p.osm_ref}")
+    typer.echo("Data © OpenStreetMap contributors (ODbL), via Nominatim")
+    if save:
+        aoi = places[index].to_aoi()
+        feature = {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"name": aoi.name, "source": places[index].osm_ref,
+                                               "licence": "ODbL-1.0"},
+             "geometry": aoi.geometry}]}
+        save.parent.mkdir(parents=True, exist_ok=True)
+        save.write_text(json.dumps(feature), encoding="utf-8")
+        typer.echo(f"Saved [{index}] to {save} (use it with --aoi)")
+
+
+@app.command()
+def series(
+    start: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    end: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
+    bbox: tuple[float, float, float, float] = typer.Option(
+        None, help="west south east north, in degrees"
+    ),
+    aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the area"),
+    place: str = typer.Option(None, help=PLACE_HELP),
+    place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
+    mask: list[str] = typer.Option(
+        ["water"], help="Mask(s) to measure; see `sinon masks`. Repeat for several."
+    ),
+    max_cloud: float = typer.Option(
+        60.0, help="Max cloud cover of the whole tile (%); the AOI itself is checked separately"
+    ),
+    min_clear: float = typer.Option(
+        0.7, help="Min share of the AOI that must be visible (no cloud, snow or ice) to keep a pass; "
+        "the hidden rest is estimated from the series"
+    ),
+    max_scenes: int = typer.Option(100, help="Max scenes requested from the catalogue"),
+    workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
+    backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
+    cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
+    out_dir: Path = typer.Option(Path("outputs"), help="Where CSV, chart and JSON go"),
+    open_chart: bool = typer.Option(True, "--open/--no-open", help="Open the chart"),
+    refresh: bool = typer.Option(False, help="Ignore the local cache"),
+) -> None:
+    """Measure mask areas on every usable pass over a period: CSV + chart + JSON.
+
+    Each new pass downloads only the bands of the area (a few MB); passes already
+    processed come from the cache, so extending a series only fetches the new dates.
+    """
+    from sinon.analysis.series import build_series, plot, write_csv
+    from sinon.data.backends import SENTINEL_2_L2A
+
+    aoi = _resolve_aoi(bbox, aoi_file, place, place_index)
+    be = (get_backend(backend, refresh=refresh) if backend
+          else choose_backend(SENTINEL_2_L2A, refresh=refresh))
+
+    from sinon.analysis.series import SeriesPoint
+
+    def progress(i, n, scene, outcome):
+        status = "ok" if isinstance(outcome, SeriesPoint) else f"skipped: {outcome.reason}"
+        typer.echo(f"  [{i}/{n}] {scene.acquired_at:%Y-%m-%d} {status}")
+
+    typer.echo(f"Scenes from {be.name}, {start:%Y-%m-%d} → {end:%Y-%m-%d}:")
+    points, rejected, truncated = build_series(
+        be, aoi, start.date(), end.date(), mask, cache_dir / "clips", max_cloud=max_cloud,
+        min_valid=min_clear, max_scenes=max_scenes, refresh=refresh,
+        workers=min(max(workers, 1), 8), progress=progress)
+    if truncated:
+        typer.echo(f"The catalogue returned {max_scenes} scenes: older passes may be missing. "
+                   "Shorten the period or raise --max-scenes.", err=True)
+    typer.echo(f"{len(points)} pass(es) kept, {len(rejected)} rejected (details in the JSON)")
+    if not points:
+        typer.echo("No usable pass: widen the period, or lower --min-clear.")
+        raise typer.Exit(1)
+
+    for m in mask:
+        values = [p.filled_km2.get(m, p.areas_km2[m]) for p in points if not p.outlier.get(m)]
+        n_out = sum(p.outlier.get(m, False) for p in points)
+        typer.echo(f"{m:<18} min {min(values):8.2f}  max {max(values):8.2f}  "
+                   f"last {values[-1]:8.2f} km² (gaps filled; {n_out} outlier(s) flagged)")
+
+    short_name = aoi.name.split(",")[0].strip()
+    slug = "".join(ch if ch.isalnum() else "_" for ch in short_name)[:40].strip("_")
+    stem = f"series_{slug}_{start:%Y%m%d}_{end:%Y%m%d}"
+    csv_path = write_csv(points, mask, out_dir / f"{stem}.csv")
+    try:
+        png_path = plot(points, mask, out_dir / f"{stem}.png",
+                        f"SinoN — {short_name} — {start:%Y-%m-%d} → {end:%Y-%m-%d}")
+    except ImportError:
+        png_path = None
+        typer.echo('matplotlib is missing, chart skipped: run  pip install -e ".[dev]"',
+                   err=True)
+    (out_dir / f"{stem}.json").write_text(json.dumps({
+        "aoi": aoi.name, "aoi_geometry": aoi.geometry, "masks": mask,
+        "method": "observed = visible pixels only; filled = hidden pixels estimated from "
+                  "per-pixel water occurrence over the series; outliers flagged by a Hampel "
+                  "filter (window 3, 3 scaled MAD)",
+        "points": [{"date": p.day.isoformat(), "scene": p.scene_id,
+                    "judgeable": round(p.valid_fraction, 4),
+                    **{f"{k}_observed_km2": round(v, 4) for k, v in p.areas_km2.items()},
+                    **{f"{k}_filled_km2": round(v, 4) for k, v in p.filled_km2.items()},
+                    **{f"{k}_outlier": v for k, v in p.outlier.items()}}
+                   for p in points],
+        "rejected": [{"date": r.day.isoformat(), "scene": r.scene_id, "reason": r.reason}
+                     for r in rejected],
+    }, indent=2), encoding="utf-8")
+    typer.echo(f"CSV   : {csv_path}\nChart : {png_path or '-'}\nJSON  : {out_dir / (stem + '.json')}")
+    if open_chart and png_path:
+        import webbrowser
+
+        webbrowser.open(png_path.resolve().as_uri())
 
 
 @app.command()

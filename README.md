@@ -43,6 +43,21 @@ sinon fetch --aoi examples/rotterdam_port.geojson --start 2026-10-01 --end 2026-
   --mask water --mask vegetation                                           # polygon AOI + masks
 ```
 
+Search an area by name instead of coordinates, and measure it over time:
+
+```bash
+sinon place "Lac de Serre-Ponçon"                        # list matches (OpenStreetMap)
+sinon series --place "Lac de Serre-Ponçon" --start 2025-01-01 --end 2026-11-30 --mask water
+```
+
+`sinon series` measures the masks on every usable pass (scene covering the whole area, at least
+70 % of it visible: no cloud, and for water no snow or ice), lists rejected passes with the
+reason, estimates the hidden part of each pass from per-pixel water frequency over the series,
+flags outliers, and writes a CSV, a chart and a JSON file. Place lookups use [Nominatim](https://nominatim.org/) and follow its
+[usage policy](https://operations.osmfoundation.org/policies/nominatim/): at most one request
+per second, an identifying User-Agent, results cached for a year, no autocomplete and no bulk
+geocoding. `--place` also works with `fetch` and `compare`.
+
 Compare two periods on a single HTML file (synchronised maps side by side, change layer,
 areas in km²):
 

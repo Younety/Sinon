@@ -1,0 +1,161 @@
+from datetime import date, datetime, timezone
+from typing import ClassVar
+
+import httpx
+import pytest
+
+from sinon.geocode import geocode
+
+LAKE = {
+    "display_name": "Lac de Serre-Ponçon, Hautes-Alpes, France",
+    "category": "natural", "type": "water", "osm_type": "relation", "osm_id": 42,
+    "boundingbox": ["44.47", "44.56", "6.25", "6.40"],
+    "geojson": {"type": "Polygon", "coordinates": [[[6.25, 44.47], [6.40, 44.47],
+                                                     [6.40, 44.56], [6.25, 44.47]]]},
+}
+TOWN = {
+    "display_name": "Embrun, Hautes-Alpes, France", "category": "place", "type": "town",
+    "osm_type": "node", "osm_id": 7, "boundingbox": ["44.56", "44.56", "6.49", "6.49"],
+    "geojson": {"type": "Point", "coordinates": [6.49, 44.56]},
+}
+
+
+def nominatim(payload, calls):
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=payload)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_geocode_returns_outline_and_is_cached():
+    calls = []
+    client = nominatim([LAKE, TOWN], calls)
+    places = geocode("Lac de Serre-Ponçon", client=client)
+    assert places[0].category == "natural/water" and places[0].osm_ref == "relation/42"
+    aoi = places[0].to_aoi()
+    assert aoi.geometry["type"] == "Polygon" and aoi.bbox.east == pytest.approx(6.40)
+    assert calls[0].url.params["polygon_geojson"] == "1"
+    geocode("Lac de Serre-Ponçon", client=client)
+    assert len(calls) == 1  # second lookup served from cache
+
+
+def test_point_place_becomes_a_square():
+    places = geocode("Embrun", client=nominatim([TOWN], []))
+    b = places[0].to_aoi().bbox
+    assert 0.04 < b.east - b.west < 0.07 and 0.03 < b.north - b.south < 0.05
+
+
+def test_empty_query_rejected():
+    with pytest.raises(ValueError):
+        geocode("   ")
+
+
+# --- series ---------------------------------------------------------------------------
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("rasterio")
+pytest.importorskip("matplotlib")
+
+from sinon.analysis.series import best_per_day, build_series, plot, write_csv
+from sinon.aoi import AOI
+from sinon.data.backends import SENTINEL_2_L2A, SceneRef
+from sinon.data.backends.base import CollectionSpec, DataBackend
+from sinon.data.overpass import BBox
+
+AREA = AOI.from_bbox(BBox(4.30, 51.90, 4.40, 51.95), "Test lake")
+
+
+def s2(assets, day, cloud=5.0, sid=None, geometry=None):
+    return SceneRef(id=sid or f"S2_{day}", collection=SENTINEL_2_L2A, backend="earth-search",
+                    acquired_at=datetime(2026, 5, day, 10, 50, tzinfo=timezone.utc), bbox=None,
+                    cloud_cover=cloud, assets=assets, geometry=geometry,
+                    properties={"s2:processing_baseline": "05.11"})
+
+
+class FakeBackend(DataBackend):
+    name = "earth-search"
+    requires_account = False
+    collections: ClassVar[dict] = {SENTINEL_2_L2A: CollectionSpec("sentinel-2-l2a")}
+
+    def __init__(self, scenes):
+        self.scenes = scenes
+
+    def search(self, collection, bbox, start, end, *, max_cloud_cover=None, limit=50):
+        return self.scenes[:limit]
+
+
+def test_series_keeps_clear_passes_and_explains_rejections(make_tile, tmp_path):
+    scenes = [s2(make_tile(water_until=0.6), 2), s2(make_tile(water_until=0.8), 12),
+              s2(make_tile(cloud_rows=1200), 7)]  # fully cloudy pass
+    points, rejected, truncated = build_series(FakeBackend(scenes), AREA, date(2026, 5, 1),
+                                               date(2026, 5, 31), ["water"], tmp_path)
+    assert [p.day.day for p in points] == [2, 12]  # chronological
+    assert points[1].areas_km2["water"] > points[0].areas_km2["water"]
+    assert len(rejected) == 1 and "cloud-free" in rejected[0].reason
+    assert not truncated
+
+    csv_path = write_csv(points, ["water"], tmp_path / "s.csv")
+    lines = csv_path.read_text().splitlines()
+    assert lines[0].startswith("date,scene_id") and len(lines) == 3
+    assert plot(points, ["water"], tmp_path / "s.png", "test").stat().st_size > 0
+
+
+def test_one_scene_per_day_prefers_full_coverage(make_tile):
+    assets = make_tile()
+    full = {"type": "Polygon", "coordinates": [[[3, 51], [5, 51], [5, 53], [3, 53], [3, 51]]]}
+    part = {"type": "Polygon", "coordinates": [[[4.35, 51], [5, 51], [5, 53], [4.35, 53],
+                                                [4.35, 51]]]}
+    a = s2(assets, 3, cloud=0.0, sid="partial", geometry=part)
+    b = s2(assets, 3, cloud=9.0, sid="full", geometry=full)
+    (kept,) = best_per_day([a, b], AREA)
+    assert kept.id == "full"
+
+
+def test_cloudy_pass_rejected_before_downloading_other_bands(make_tile, tmp_path):
+    cloudy = s2(make_tile(cloud_rows=1200), 7, sid="CLOUDY")
+    clear = s2(make_tile(), 8, sid="CLEAR")
+    points, rejected, _ = build_series(FakeBackend([cloudy, clear]), AREA, date(2026, 5, 1),
+                                       date(2026, 5, 31), ["water"], tmp_path, workers=2)
+    assert [p.scene_id for p in points] == ["CLEAR"]
+    assert [r.scene_id for r in rejected] == ["CLOUDY"]
+    downloaded = {f.name for f in tmp_path.glob("CLOUDY_*")}
+    assert any(n.endswith("_scl.tif") for n in downloaded)
+    assert not any(n.endswith("_green.tif") for n in downloaded)  # never fetched
+
+
+def test_gap_filling_recovers_area_hidden_by_clouds(make_tile, tmp_path):
+    clear = [s2(make_tile(water_until=0.7), d, sid=f"CLEAR{d}") for d in (2, 12, 22)]
+    half_cloudy = s2(make_tile(water_until=0.7, cloud_rows=600), 17, sid="HALF")
+    points, rejected, _ = build_series(FakeBackend(clear + [half_cloudy]), AREA,
+                                       date(2026, 5, 1), date(2026, 5, 31), ["water"],
+                                       tmp_path, min_valid=0.3)
+    assert not rejected
+    by = {p.scene_id: p for p in points}
+    reference = by["CLEAR2"].filled_km2["water"]
+    assert by["HALF"].areas_km2["water"] < 0.8 * reference  # raw value drops under the cloud
+    assert by["HALF"].filled_km2["water"] == pytest.approx(reference, rel=0.03)
+
+
+def test_snow_on_the_lake_is_a_gap_not_dry_land(make_tile, tmp_path):
+    from sinon.data.backends.stac import EarthSearch
+    from sinon.data.fetch import fetch_masks
+
+    low = BBox(4.30, 51.875, 4.40, 51.90)
+    lake = make_tile(water_until=1.0)
+    frozen = make_tile(water_until=1.0, snow_rows=150)
+    (w_lake,) = fetch_masks(s2(lake, 3), EarthSearch(), low, ["water"], tmp_path / "a")
+    (w_frozen,) = fetch_masks(s2(frozen, 4), EarthSearch(), low, ["water"], tmp_path / "b")
+    assert w_frozen.valid_fraction < w_lake.valid_fraction  # snow pixels are not judged
+    assert w_frozen.area_km2 < w_lake.area_km2
+
+
+def test_outliers_are_flagged_not_removed():
+    from sinon.analysis.series import SeriesPoint, flag_outliers
+
+    values = [25, 25.2, 24.9, 25.1, 5.0, 25.0, 24.8, 25.3]
+    pts = [SeriesPoint(date(2026, 1, i + 1), f"s{i}", 0, 1.0, {"water": v}, {"water": v})
+           for i, v in enumerate(values)]
+    flag_outliers(pts, "water")
+    assert [p.outlier["water"] for p in pts] == [False] * 4 + [True] + [False] * 3
+    assert len(pts) == len(values)

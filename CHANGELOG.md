@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased] — v0.2
+
+### Added
+- `sinon place`: look an area up by name through Nominatim (OpenStreetMap); returns the real
+  outline when OSM has one; `--save` writes it as a GeoJSON AOI. `--place` option on
+  `fetch`, `compare` and `series`. One request per second at most, cached for a year.
+- `sinon series`: masks measured on every usable pass over a period (full coverage, AOI
+  cloud-free share above `--min-clear`), one scene per day, rejected passes listed with the
+  reason; CSV, chart (PNG) and JSON outputs.
+- Faster series: cloudy passes rejected from the classification band alone, before the
+  other bands are downloaded; passes processed in parallel (`--workers`, default 4); fewer,
+  larger HTTP range requests (merged ranges, HTTP/2, block cache).
+
+- Gap filling in series: pixels hidden by clouds or ice are estimated from each pixel's
+  water frequency over the series (Zhao & Gao 2018; Mullen et al. 2021). CSV and chart show
+  both the observed and the filled area.
+- Outliers flagged (not removed) with a Hampel filter; drawn as red crosses on the chart.
+
+### Fixed
+- Snow or ice on a lake no longer counts as dry land for the water mask: those pixels are
+  gaps, filled from the series or, if too many, the pass is rejected. This caused the winter
+  drops to 2-5 km² on Lac de Serre-Ponçon.
+- Chart title uses the short place name.
+- `sinon series` no longer fails when matplotlib is missing: the CSV and JSON are still
+  written and the command says how to install it.
+
 ## [0.1.0] — 2026-12-02
 
 ### Added

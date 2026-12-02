@@ -1,0 +1,228 @@
+"""Time series: one or more masks measured on every usable satellite pass over a period.
+
+Three safeguards make the series trustworthy:
+
+1. A pass is kept only if the scene covers the whole area and enough of it can be judged
+   (cloud-free, not snow-covered for the water mask). Rejected passes are listed with the
+   reason, so the series can be audited.
+2. Gaps (clouds, ice) inside kept passes are filled from the series itself: each pixel's
+   water frequency over all passes ("occurrence") tells how a hidden pixel most likely
+   behaves. For each date, hidden pixels take the wet share of visible pixels with the same
+   occurrence. This is the approach of the reservoir gap-filling literature (Zhao & Gao 2018;
+   Mullen et al. 2021); without it, a cloud over 20 % of a lake reads as a 20 % drop.
+3. Remaining outliers are flagged (not deleted) with a Hampel filter: a value further than
+   3 scaled median absolute deviations from the median of its neighbours.
+"""
+
+from __future__ import annotations
+
+import csv
+import math
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+
+from sinon.aoi import AOI
+from sinon.data.backends.base import SENTINEL_2_L2A, DataBackend, SceneRef
+from sinon.data.fetch import aoi_cloud_free_fraction, coverage, fetch_masks
+
+OCCURRENCE_BINS = np.linspace(0.0, 1.0, 11)  # 10 classes of water frequency
+HAMPEL_WINDOW = 3  # neighbours on each side
+HAMPEL_K = 3.0
+
+
+@dataclass
+class SeriesPoint:
+    day: date
+    scene_id: str
+    cloud_cover: float | None  # whole tile, from the catalogue
+    valid_fraction: float  # judgeable share of the AOI (first non-cloud mask)
+    areas_km2: dict[str, float] = field(default_factory=dict)  # observed pixels only
+    filled_km2: dict[str, float] = field(default_factory=dict)  # gaps estimated
+    outlier: dict[str, bool] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Rejected:
+    day: date
+    scene_id: str
+    reason: str
+
+
+def best_per_day(scenes: list[SceneRef], aoi: AOI) -> list[SceneRef]:
+    """Keep one scene per day (overlapping tiles), the one covering most, then clearest."""
+    def rank(s: SceneRef):
+        return (coverage(s, aoi), -(s.cloud_cover if s.cloud_cover is not None else 100))
+
+    by_day: dict[date, SceneRef] = {}
+    for s in scenes:
+        d = s.acquired_at.date()
+        if d not in by_day or rank(s) > rank(by_day[d]):
+            by_day[d] = s
+    return [by_day[d] for d in sorted(by_day)]
+
+
+def _process(scene, backend, aoi, masks, cache_dir, min_valid, refresh):
+    d = scene.acquired_at.date()
+    cov = coverage(scene, aoi)
+    if cov < 0.99:
+        return Rejected(d, scene.id, f"covers only {cov:.0%} of the area"), None
+    # Cheap check first: the classification band alone tells whether the area is clear.
+    clear = aoi_cloud_free_fraction(scene, backend, aoi, cache_dir, refresh=refresh)
+    if clear is not None and clear < min_valid:
+        return Rejected(d, scene.id, f"only {clear:.0%} of the area cloud-free"), None
+    results = fetch_masks(scene, backend, aoi, masks, cache_dir, refresh=refresh)
+    main = next((r for r in results if r.name != "clouds"), results[0])
+    if main.valid_fraction < min_valid:
+        return Rejected(d, scene.id, f"only {main.valid_fraction:.0%} of the area judgeable "
+                                     f"for {main.name} (clouds, snow or ice)"), None
+    point = SeriesPoint(d, scene.id, scene.cloud_cover, main.valid_fraction,
+                        {r.name: r.area_km2 for r in results})
+    return point, results
+
+
+def fill_gaps(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: float) -> None:
+    """Fill hidden pixels from per-pixel occurrence (see module docstring). In place."""
+    if not point_results:
+        return
+    names = [r.name for r in point_results[0][1]]
+    for i, name in enumerate(names):
+        masks = [res[i] for _, res in point_results]
+        if masks[0].name == "clouds":
+            for p, _ in point_results:
+                p.filled_km2[name] = p.areas_km2[name]
+            continue
+        seen = np.zeros(masks[0].mask.shape, dtype="uint16")
+        wet = np.zeros_like(seen)
+        for m in masks:
+            seen += m.valid
+            wet += m.mask
+        with np.errstate(invalid="ignore", divide="ignore"):
+            occurrence = np.where(seen > 0, wet / seen, np.nan)
+        # Pixels never seen clear (inside the AOI) get occurrence 0: they cannot be filled.
+        bins = np.clip(np.digitize(np.nan_to_num(occurrence), OCCURRENCE_BINS[1:-1]), 0, 9)
+        inside = np.zeros_like(seen, dtype=bool)
+        for m in masks:
+            inside |= m.valid
+        for (p, _), m in zip(point_results, masks, strict=True):
+            hidden = inside & ~m.valid
+            estimate = float(m.mask.sum())
+            for b in range(10):
+                hidden_b = int((hidden & (bins == b)).sum())
+                if not hidden_b:
+                    continue
+                visible_b = m.valid & (bins == b)
+                n = int(visible_b.sum())
+                share = (m.mask & visible_b).sum() / n if n else (b + 0.5) / 10
+                estimate += hidden_b * float(share)
+            p.filled_km2[name] = estimate * pixel_area_km2
+
+
+def flag_outliers(points: list[SeriesPoint], name: str) -> None:
+    values = [p.filled_km2.get(name, p.areas_km2[name]) for p in points]
+    for i, p in enumerate(points):
+        lo, hi = max(0, i - HAMPEL_WINDOW), min(len(values), i + HAMPEL_WINDOW + 1)
+        neighbours = values[lo:i] + values[i + 1:hi]
+        if len(neighbours) < 3:
+            p.outlier[name] = False
+            continue
+        med = float(np.median(neighbours))
+        mad = 1.4826 * float(np.median(np.abs(np.asarray(neighbours) - med)))
+        p.outlier[name] = bool(mad > 0 and abs(values[i] - med) > HAMPEL_K * mad)
+
+
+def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: list[str],
+                 cache_dir: Path, *, max_cloud: float = 60.0, min_valid: float = 0.7,
+                 max_scenes: int = 100, refresh: bool = False, workers: int = 4,
+                 progress=None) -> tuple[list[SeriesPoint], list[Rejected], bool]:
+    """Returns (points, rejected, truncated). `truncated` means the catalogue returned
+    `max_scenes` results, so older passes may be missing: shorten the period or raise it.
+
+    Passes are processed `workers` at a time: the time goes into waiting for remote reads,
+    not into computing, so a few parallel downloads divide the duration accordingly. Four is
+    a modest load for cloud object stores (S3, Azure) built for many concurrent readers.
+    """
+    from sinon.data.fetch import Grid
+
+    scenes = backend.search(SENTINEL_2_L2A, aoi.bbox, start, end,
+                            max_cloud_cover=max_cloud, limit=max_scenes)
+    truncated = len(scenes) >= max_scenes
+    candidates = best_per_day(scenes, aoi)
+    kept, rejected = [], []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = {pool.submit(_process, s, backend, aoi, masks, cache_dir, min_valid,
+                               refresh): s for s in candidates}
+        for i, fut in enumerate(as_completed(futures), 1):
+            outcome, results = fut.result()
+            if progress:
+                progress(i, len(candidates), futures[fut], outcome)
+            if results is None:
+                rejected.append(outcome)
+            else:
+                kept.append((outcome, results))
+    kept.sort(key=lambda pr: pr[0].day)
+    rejected.sort(key=lambda r: r.day)
+
+    fill_gaps(kept, Grid.for_bbox(aoi.bbox).pixel_area_km2)
+    points = [p for p, _ in kept]
+    for name in masks:
+        flag_outliers(points, name)
+    return points, rejected, truncated
+
+
+def write_csv(points: list[SeriesPoint], masks: list[str], path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        cols = []
+        for m in masks:
+            cols += [f"{m}_observed_km2", f"{m}_filled_km2", f"{m}_outlier"]
+        w.writerow(["date", "scene_id", "tile_cloud_cover_pct", "aoi_judgeable_fraction",
+                    *cols])
+        for p in points:
+            row = [p.day.isoformat(), p.scene_id,
+                   "" if p.cloud_cover is None else round(p.cloud_cover, 2),
+                   round(p.valid_fraction, 4)]
+            for m in masks:
+                row += [round(p.areas_km2.get(m, math.nan), 4),
+                        round(p.filled_km2.get(m, math.nan), 4), int(p.outlier.get(m, False))]
+            w.writerow(row)
+    return path
+
+
+def plot(points: list[SeriesPoint], masks: list[str], path: Path, title: str) -> Path:
+    import matplotlib
+
+    matplotlib.use("Agg")  # no display needed
+    import matplotlib.pyplot as plt
+
+    from sinon.analysis.indices import MASKS
+
+    fig, ax = plt.subplots(figsize=(10, 4.5), dpi=120)
+    for m in masks:
+        colour = tuple(c / 255 for c in MASKS[m].colour)
+        good = [p for p in points if not p.outlier.get(m)]
+        bad = [p for p in points if p.outlier.get(m)]
+        ax.plot([p.day for p in good], [p.filled_km2.get(m, p.areas_km2[m]) for p in good],
+                marker="o", ms=4, lw=1.5, color=colour, label=f"{m} (gaps filled)")
+        ax.scatter([p.day for p in good], [p.areas_km2[m] for p in good], s=8,
+                   color=colour, alpha=0.35, label=f"{m} (observed pixels only)")
+        if bad:
+            ax.scatter([p.day for p in bad], [p.filled_km2.get(m, p.areas_km2[m]) for p in bad],
+                       marker="x", s=40, color="#e63946", label=f"{m} outlier (flagged)")
+    ax.set_ylabel("Area (km²)")
+    ax.set_title(title, loc="left", fontsize=11)
+    ax.grid(alpha=0.3)
+    ax.legend(frameon=False, fontsize=8)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.text(0.01, 0.01, "Contains modified Copernicus Sentinel data — SinoN",
+             fontsize=7, color="grey")
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path)
+    plt.close(fig)
+    return path
