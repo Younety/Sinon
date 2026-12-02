@@ -1,39 +1,126 @@
-"""Spectral-index masks on Sentinel-2 L2A: water, snow, vegetation, plus cloud screening.
+"""Mask catalogue on Sentinel-2 L2A: spectral indices plus scene-classification rules.
 
-Each mask turns reflectances into a yes/no map, so the quantity of interest becomes a
-number (an area in km²) that can be tracked over time and compared with official data.
+Each mask turns reflectances into a yes/no map, so the quantity of interest becomes a number
+(an area in km²) that can be tracked over time. Every mask declares the scenarios it suits;
+the agent (v0.5) uses those tags to highlight the most useful masks for a question, and a
+free-browsing user simply gets the full list.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 
-# Sentinel-2 Scene Classification (SCL) values that make a pixel unusable:
-# 0 no data, 1 saturated/defective, 3 cloud shadow, 8 cloud medium, 9 cloud high, 10 cirrus.
-SCL_INVALID = (0, 1, 3, 8, 9, 10)
+# Sentinel-2 Scene Classification (SCL) classes.
+SCL_NO_DATA, SCL_SATURATED, SCL_SHADOW = 0, 1, 3
+SCL_WATER, SCL_CLOUD_MEDIUM, SCL_CLOUD_HIGH, SCL_CIRRUS, SCL_SNOW = 6, 8, 9, 10, 11
+SCL_INVALID = (SCL_NO_DATA, SCL_SATURATED, SCL_SHADOW, SCL_CLOUD_MEDIUM, SCL_CLOUD_HIGH,
+               SCL_CIRRUS)
+
+
+def nd(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Normalised difference (a - b) / (a + b)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return (a - b) / (a + b)
+
+
+normalised_difference = nd  # explicit alias for readers outside this module
 
 
 @dataclass(frozen=True)
 class MaskSpec:
     name: str
-    bands: tuple[str, str]  # (a, b) in the normalised difference (a - b) / (a + b)
-    threshold: float
+    description: str
+    bands: tuple[str, ...]
+    rule: Callable[[dict[str, np.ndarray], np.ndarray | None], np.ndarray]
     colour: tuple[int, int, int]
     reference: str
+    use_cases: tuple[str, ...]
+    # Cloud masks look at the clouds themselves, so they must not drop cloudy pixels first.
+    keeps_invalid: bool = False
 
 
-# Thresholds are the usual literature values; they are a starting point to be tuned per site.
-MASKS: dict[str, MaskSpec] = {
-    # MNDWI (Xu 2006): green vs short-wave infrared. Preferred over NDWI (green vs NIR),
-    # which mistakes bright roofs and built-up areas for water - visible on tank farms.
-    "water": MaskSpec("water", ("green", "swir16"), 0.0, (30, 136, 229), "Xu 2006"),
-    # NDSI: snow is bright in green, dark in short-wave infrared (separates it from clouds).
-    "snow": MaskSpec("snow", ("green", "swir16"), 0.4, (0, 229, 255), "Dozier 1989"),
-    # NDVI: healthy vegetation reflects near infrared, absorbs red.
-    "vegetation": MaskSpec("vegetation", ("nir", "red"), 0.4, (46, 204, 64), "Tucker 1979"),
-}
+def _scl_is(scl: np.ndarray | None, *classes: int) -> np.ndarray | bool:
+    return False if scl is None else np.isin(scl, classes)
+
+
+def _water(b, scl):
+    # MNDWI > 0 alone also fires on snow and very bright roofs: those reflect strongly in
+    # near infrared, water does not; snow is also excluded through its SCL class.
+    return (nd(b["green"], b["swir16"]) > 0) & (b["nir"] < 0.15) & ~_scl_is(scl, SCL_SNOW)
+
+
+def _snow(b, scl):
+    # Classic NDSI rule with a near-infrared floor that removes dark water (Hall et al.).
+    return (nd(b["green"], b["swir16"]) > 0.4) & (b["nir"] > 0.11)
+
+
+def _vegetation(b, scl):
+    return nd(b["nir"], b["red"]) > 0.4
+
+
+def _sparse_vegetation(b, scl):
+    v = nd(b["nir"], b["red"])
+    return (v > 0.2) & (v <= 0.4)
+
+
+def _built_up(b, scl):
+    return (nd(b["swir16"], b["nir"]) > 0) & (nd(b["nir"], b["red"]) < 0.2) & ~_water(b, scl)
+
+
+def _bare_soil(b, scl):
+    bsi = nd(b["swir16"] + b["red"], b["nir"] + b["blue"])
+    return (bsi > 0.1) & (nd(b["nir"], b["red"]) < 0.2) & ~_water(b, scl)
+
+
+def _burnt(b, scl):
+    # Single-date proxy; the reference burn-severity metric (dNBR) compares two dates and is
+    # computed by `sinon compare`.
+    return (nd(b["nir"], b["swir22"]) < -0.1) & ~_water(b, scl)
+
+
+def _moisture(b, scl):
+    return nd(b["nir"], b["swir16"]) > 0.3
+
+
+def _clouds(b, scl):
+    return _scl_is(scl, SCL_CLOUD_MEDIUM, SCL_CLOUD_HIGH, SCL_CIRRUS)
+
+
+MASKS: dict[str, MaskSpec] = {m.name: m for m in (
+    MaskSpec("water", "Open water (MNDWI, snow and bright surfaces removed)",
+             ("green", "swir16", "nir"), _water, (30, 136, 229), "Xu 2006",
+             ("reservoirs", "floods", "drought", "ports")),
+    MaskSpec("snow", "Snow and ice (NDSI)", ("green", "swir16", "nir"), _snow,
+             (0, 229, 255), "Dozier 1989; Hall et al. 1995",
+             ("snow", "hydropower", "mountains")),
+    MaskSpec("vegetation", "Dense green vegetation (NDVI > 0.4)", ("nir", "red"),
+             _vegetation, (46, 204, 64), "Tucker 1979",
+             ("agriculture", "deforestation", "urban green")),
+    MaskSpec("sparse_vegetation", "Sparse or stressed vegetation (0.2 < NDVI ≤ 0.4)",
+             ("nir", "red"), _sparse_vegetation, (186, 214, 75), "Tucker 1979",
+             ("drought", "agriculture", "fire recovery")),
+    MaskSpec("built_up", "Built-up surfaces (NDBI)", ("swir16", "nir", "red", "green"),
+             _built_up, (231, 76, 60), "Zha et al. 2003",
+             ("urban growth", "industrial sites", "construction")),
+    MaskSpec("bare_soil", "Bare soil (BSI)", ("swir16", "red", "nir", "blue", "green"),
+             _bare_soil, (160, 110, 60), "Rikimaru et al. 2002",
+             ("construction", "mining", "agriculture", "deforestation")),
+    MaskSpec("burnt", "Recently burnt area, single date (NBR < -0.1)",
+             ("nir", "swir22", "green", "swir16"), _burnt, (90, 30, 30), "Key & Benson 2006",
+             ("wildfires",)),
+    MaskSpec("moisture", "High vegetation water content (NDMI > 0.3)", ("nir", "swir16"),
+             _moisture, (0, 150, 136), "Gao 1996", ("drought", "agriculture")),
+    MaskSpec("clouds", "Clouds and cirrus (scene classification)", (), _clouds,
+             (200, 200, 200), "ESA Sen2Cor SCL", ("data quality",), keeps_invalid=True),
+)}
+
+
+def masks_for(use_case: str) -> list[str]:
+    """Masks tagged for a scenario, e.g. masks_for('reservoirs') -> ['water']."""
+    return [m.name for m in MASKS.values() if use_case in m.use_cases]
 
 
 def reflectance(dn: np.ndarray, offset: float = 0.0) -> np.ndarray:
@@ -44,21 +131,20 @@ def reflectance(dn: np.ndarray, offset: float = 0.0) -> np.ndarray:
     return out
 
 
-def normalised_difference(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    with np.errstate(divide="ignore", invalid="ignore"):
-        return (a - b) / (a + b)
-
-
 def valid_pixels(scl: np.ndarray | None, shape: tuple[int, int]) -> np.ndarray:
     if scl is None:
         return np.ones(shape, dtype=bool)
     return ~np.isin(scl, SCL_INVALID)
 
 
-def compute_mask(spec: MaskSpec, bands: dict[str, np.ndarray],
-                 valid: np.ndarray) -> np.ndarray:
-    index = normalised_difference(bands[spec.bands[0]], bands[spec.bands[1]])
-    return (index > spec.threshold) & valid & np.isfinite(index)
+def compute_mask(spec: MaskSpec, bands: dict[str, np.ndarray], scl: np.ndarray | None,
+                 usable: np.ndarray) -> np.ndarray:
+    """`usable` = inside the AOI and with data; clouds are removed here unless the mask is
+    about clouds."""
+    keep = usable if spec.keeps_invalid else usable & valid_pixels(scl, usable.shape)
+    with np.errstate(invalid="ignore"):
+        result = np.asarray(spec.rule(bands, scl), dtype=bool)
+    return result & keep
 
 
 def boa_offset(properties: dict) -> float:

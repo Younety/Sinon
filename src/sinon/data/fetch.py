@@ -22,12 +22,12 @@ VISUAL_ASSET = {SENTINEL_2_L2A: "visual"}  # true-colour composite, 8-bit RGB, 1
 
 # Band names used by SinoN -> asset keys in each catalogue.
 BAND_ASSETS = {
-    "earth-search": {"red": "red", "green": "green", "nir": "nir", "swir16": "swir16",
-                     "scl": "scl"},
-    "planetary-computer": {"red": "B04", "green": "B03", "nir": "B08", "swir16": "B11",
-                           "scl": "SCL"},
-    "cdse": {"red": "B04_10m", "green": "B03_10m", "nir": "B08_10m", "swir16": "B11_20m",
-             "scl": "SCL_20m"},
+    "earth-search": {"blue": "blue", "red": "red", "green": "green", "nir": "nir",
+                     "swir16": "swir16", "swir22": "swir22", "scl": "scl"},
+    "planetary-computer": {"blue": "B02", "red": "B04", "green": "B03", "nir": "B08",
+                           "swir16": "B11", "swir22": "B12", "scl": "SCL"},
+    "cdse": {"blue": "B02_10m", "red": "B04_10m", "green": "B03_10m", "nir": "B08_10m",
+             "swir16": "B11_20m", "swir22": "B12_20m", "scl": "SCL_20m"},
 }
 
 RESOLUTION_M = 10.0
@@ -76,13 +76,15 @@ class Clip:
     bounds: tuple[float, float, float, float]  # west, south, east, north (EPSG:4326)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class MaskResult:
     name: str
     png_path: Path
     area_km2: float  # masked area inside the AOI, cloud-free pixels only
     valid_fraction: float  # share of the AOI that was cloud-free and had data
     bounds: tuple[float, float, float, float]
+    mask: object = None  # boolean array on the common grid, kept for comparisons
+    valid: object = None  # boolean array: pixels that could be judged (in AOI, data, no cloud)
 
 
 def _as_aoi(area: AOI | BBox) -> AOI:
@@ -221,27 +223,22 @@ def _band(scene: SceneRef, backend: DataBackend, band: str, grid: Grid, cache_pa
 
 def fetch_masks(scene: SceneRef, backend: DataBackend, area: AOI | BBox, masks: list[str],
                 out_dir: Path, *, refresh: bool = False) -> list[MaskResult]:
-    """Compute index masks over the AOI; clouds, shadows and pixels outside the AOI excluded."""
-    from sinon.analysis.indices import (
-        MASKS,
-        boa_offset,
-        compute_mask,
-        mask_rgba,
-        reflectance,
-        valid_pixels,
-    )
+    """Compute masks over the AOI; clouds, shadows and pixels outside the AOI excluded."""
+    from sinon.analysis.indices import MASKS, boa_offset, compute_mask, mask_rgba, reflectance
+    from sinon.analysis.indices import valid_pixels as cloud_free
 
     unknown = [m for m in masks if m not in MASKS]
     if unknown:
-        raise ValueError(f"unknown mask(s) {unknown}; choose from {sorted(MASKS)}")
+        raise ValueError(f"unknown mask(s) {unknown}; see `sinon masks` for the list")
     if scene.collection != SENTINEL_2_L2A:
-        raise NotImplementedError("index masks need Sentinel-2 L2A")
+        raise NotImplementedError("masks need Sentinel-2 L2A")
 
     aoi = _as_aoi(area)
     grid = Grid.for_bbox(aoi.bbox)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = _stem(scene, aoi)
-    needed = sorted({b for m in masks for b in MASKS[m].bands})
+    # Every mask needs at least one band to know where data exists.
+    needed = sorted({b for m in masks for b in MASKS[m].bands} or {"green"})
 
     offset = boa_offset(scene.properties)
     raw = {b: _band(scene, backend, b, grid, out_dir / f"{stem}_{b}.tif", refresh)
@@ -253,16 +250,17 @@ def fetch_masks(scene: SceneRef, backend: DataBackend, area: AOI | BBox, masks: 
         scl = None  # no classification layer: clouds cannot be screened out
 
     inside = _inside(aoi, grid)
-    has_data = next(iter(raw.values())) != 0
-    valid = valid_pixels(scl, inside.shape) & inside & has_data
+    usable = inside & (next(iter(raw.values())) != 0)
+    valid = usable & cloud_free(scl, inside.shape)
     valid_fraction = float(valid.sum() / max(inside.sum(), 1))
 
     results = []
     for name in masks:
         spec = MASKS[name]
-        mask = compute_mask(spec, bands, valid)
+        mask = compute_mask(spec, bands, scl, usable)
         png = out_dir / f"{stem}_{name}.png"
         _save_png(mask_rgba(mask, spec.colour), png)
         results.append(MaskResult(name, png, float(mask.sum()) * grid.pixel_area_km2,
-                                  valid_fraction, grid.bounds))
+                                  valid_fraction, grid.bounds, mask=mask,
+                                  valid=usable if spec.keeps_invalid else valid))
     return results

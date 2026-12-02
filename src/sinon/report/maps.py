@@ -86,3 +86,65 @@ def make_map(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     m.save(str(out_path))
     return out_path
+
+
+def make_compare_map(
+    area: AOI | BBox,
+    out_path: Path,
+    *,
+    left: list[Overlay],
+    right: list[Overlay],
+    shared: list[Overlay] | None = None,
+    left_title: str = "Period A",
+    right_title: str = "Period B",
+    legend: list[str] | None = None,
+    title: str = "SinoN — comparison",
+) -> Path:
+    """Two synchronised maps side by side in one self-contained HTML file: pan or zoom one,
+    the other follows. `shared` overlays (e.g. the change layer) appear on both."""
+    try:
+        import folium
+        import xyzservices.providers as xyz
+        from folium.plugins import DualMap
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError('install the "eo" extra: pip install -e ".[eo]"') from exc
+
+    aoi = area if isinstance(area, AOI) else AOI.from_bbox(area)
+    b = aoi.bbox
+    m = DualMap(location=((b.south + b.north) / 2, (b.west + b.east) / 2), tiles=None,
+                control_scale=True)
+    for i, (provider, label) in enumerate(BASEMAPS):
+        folium.TileLayer(tiles=xyz.query_name(provider), name=label, show=(i == 0)).add_to(m)
+
+    def add(ov: Overlay, target) -> None:
+        encoded = base64.b64encode(ov.png.read_bytes()).decode()
+        w, s, e, n = ov.bounds
+        folium.raster_layers.ImageOverlay(
+            image=f"data:image/png;base64,{encoded}", bounds=[[s, w], [n, e]],
+            name=ov.label, show=ov.show, attr=ov.attribution,
+        ).add_to(target)
+
+    for ov in left:
+        add(ov, m.m1)
+    for ov in right:
+        add(ov, m.m2)
+    for ov in shared or []:
+        add(ov, m)
+    folium.GeoJson(
+        aoi.geometry, name=aoi.name, tooltip=aoi.name,
+        style_function=lambda _: {"color": "#e63946", "weight": 2.5, "fill": False},
+    ).add_to(m)
+    folium.LayerControl(collapsed=False).add_to(m)
+    m.fit_bounds([[b.south, b.west], [b.north, b.east]])
+
+    lines = "".join(f"<div>{line}</div>" for line in (legend or []))
+    box = ("position:fixed;z-index:9999;background:white;padding:6px 10px;border-radius:4px;"
+           "font:13px sans-serif;box-shadow:0 1px 4px #0003")
+    m.get_root().html.add_child(folium.Element(
+        f'<div style="{box};top:10px;left:50px"><b>{title}</b>{lines}</div>'
+        f'<div style="{box};bottom:30px;left:25%;transform:translateX(-50%)"><b>{left_title}</b></div>'
+        f'<div style="{box};bottom:30px;left:75%;transform:translateX(-50%)"><b>{right_title}</b></div>'
+    ))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    m.save(str(out_path))
+    return out_path

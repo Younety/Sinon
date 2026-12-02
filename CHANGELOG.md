@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] — v0.1
+## [0.1.0] — 2026-12-02
 
 ### Added
 - Repository skeleton, MIT licence, data source attributions.
@@ -19,6 +19,12 @@
 - Index masks on Sentinel-2 (`--mask water|snow|vegetation`), with cloud and shadow screening
   from the scene classification layer; area in km² per mask, saved as JSON.
 - All bands resampled onto one common 10 m EPSG:4326 grid; previews at native resolution.
+- `sinon compare`: two periods on one HTML file (synchronised side-by-side maps), change
+  layer (appeared / disappeared) counted only where both dates are cloud-free; JSON stats.
+- Mask catalogue (`sinon masks`): water, snow, vegetation, sparse vegetation, built-up,
+  bare soil, burnt, moisture, clouds, each tagged with its scenarios.
+- Water mask no longer fires on snow (scene classification) or very bright surfaces
+  (near-infrared ceiling).
 - Local cache (`sinon.cache`) for STAC searches, Overpass queries and clips; request
   throttling and backoff on 429/5xx; `--refresh` to bypass the cache.
 

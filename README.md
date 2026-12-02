@@ -8,7 +8,7 @@
 
 You ask a question in plain language — *"How have crude stocks at the port of Rotterdam evolved since June?"* — and an LLM agent selects the relevant sites, delimits the areas of interest, runs deterministic analysis modules and writes a report with maps, time series and uncertainty.
 
-> **Status: early development (v0.1 in progress).** Only the skeleton, the site database schema and the OpenStreetMap site discovery work today. See the [roadmap](#roadmap).
+> **Status: v0.1 — early development.** Scene search, clips, masks, two-period comparison and maps work; no time series, analysis module or agent yet. See the [roadmap](#roadmap).
 
 ## Design principles
 
@@ -43,11 +43,21 @@ sinon fetch --aoi examples/rotterdam_port.geojson --start 2026-10-01 --end 2026-
   --mask water --mask vegetation                                           # polygon AOI + masks
 ```
 
+Compare two periods on a single HTML file (synchronised maps side by side, change layer,
+areas in km²):
+
+```bash
+sinon compare --bbox 6.25 44.47 6.40 44.56 \
+  --a-start 2026-04-01 --a-end 2026-05-31 --b-start 2026-08-01 --b-end 2026-09-30 --mask water
+sinon masks                       # list every mask; --use-case reservoirs to filter
+```
+
 An area of interest can be a rectangle (`--bbox`) or any polygon in a GeoJSON file (`--aoi`,
 draw it on [geojson.io](https://geojson.io)): pixels and OSM sites outside it are ignored.
-`--mask` computes spectral-index masks (water: MNDWI, snow: NDSI, vegetation: NDVI) on
-cloud-free pixels only and reports their area in km²; the numbers are saved next to the map
-in a JSON file.
+`--mask` computes masks from the catalogue (water, snow, vegetation, sparse vegetation,
+built-up, bare soil, burnt area, moisture, clouds) on cloud-free pixels only and reports their
+area in km²; the numbers are saved next to the map in a JSON file. Each mask is tagged with the
+scenarios it suits, so the agent can highlight the relevant ones.
 
 `sinon fetch` picks the least cloudy Sentinel-2 scene, downloads only the area of interest
 (a few MB thanks to Cloud-Optimized GeoTIFFs), saves a GeoTIFF in `cache/`, a PNG preview and a

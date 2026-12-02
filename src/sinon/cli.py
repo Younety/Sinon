@@ -159,6 +159,114 @@ def fetch(
         webbrowser.open(html.resolve().as_uri())
 
 
+@app.command("masks")
+def list_masks(use_case: str = typer.Option(None, help="Only masks tagged for this scenario")) -> None:
+    """List available masks, their method and the scenarios they suit."""
+    from sinon.analysis.indices import MASKS, masks_for
+
+    names = masks_for(use_case) if use_case else list(MASKS)
+    for name in names:
+        m = MASKS[name]
+        typer.echo(f"{m.name:<18} {m.description}")
+        typer.echo(f"{'':<18} scenarios: {', '.join(m.use_cases)} — ref. {m.reference}")
+
+
+def _period_scene(be, collection, aoi, start, end, max_cloud):
+    from sinon.data.fetch import coverage, pick_scene
+
+    scenes = be.search(collection, aoi.bbox, start, end, max_cloud_cover=max_cloud)
+    scene = pick_scene(scenes, aoi)
+    cov = coverage(scene, aoi)
+    cloud = "?" if scene.cloud_cover is None else f"{scene.cloud_cover:.1f}%"
+    typer.echo(f"  {start} → {end}: {len(scenes)} scene(s), using {scene.id} "
+               f"({scene.acquired_at:%Y-%m-%d}, {cloud} cloud, {cov:.0%} covered)")
+    return scene
+
+
+@app.command()
+def compare(
+    a_start: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="Period A start"),
+    a_end: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="Period A end"),
+    b_start: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="Period B start"),
+    b_end: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="Period B end"),
+    bbox: tuple[float, float, float, float] = typer.Option(
+        None, help="west south east north, in degrees (or use --aoi)"
+    ),
+    aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the area"),
+    mask: list[str] = typer.Option(
+        ["water"], help="Mask(s) to compare; see `sinon masks`. Repeat for several."
+    ),
+    max_cloud: float = typer.Option(20.0, help="Max cloud cover of the whole tile, in %"),
+    backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
+    cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
+    out_dir: Path = typer.Option(Path("outputs"), help="Where the comparison goes"),
+    open_map: bool = typer.Option(True, "--open/--no-open", help="Open the map in a browser"),
+    refresh: bool = typer.Option(False, help="Ignore the local cache"),
+) -> None:
+    """Compare two periods on one HTML file: synchronised maps side by side, plus a change
+    layer (green = appeared in B, red = disappeared) and areas in km²."""
+    from sinon.analysis.compare import compare_masks
+    from sinon.aoi import AOI
+    from sinon.data.backends import SENTINEL_2_L2A
+    from sinon.data.fetch import Grid, _inside, fetch_clip, fetch_masks
+    from sinon.report.maps import Overlay, make_compare_map
+
+    if (bbox is None) == (aoi_file is None):
+        raise typer.BadParameter("give either --bbox or --aoi")
+    aoi = AOI.from_geojson(aoi_file) if aoi_file else AOI.from_bbox(BBox(*bbox))
+    be = (get_backend(backend, refresh=refresh) if backend
+          else choose_backend(SENTINEL_2_L2A, refresh=refresh))
+    clips_dir = cache_dir / "clips"
+
+    typer.echo(f"Searching {be.name}:")
+    sides = {}
+    for key, start, end in (("A", a_start, a_end), ("B", b_start, b_end)):
+        scene = _period_scene(be, SENTINEL_2_L2A, aoi, start.date(), end.date(), max_cloud)
+        clip = fetch_clip(scene, be, aoi, clips_dir, refresh=refresh)
+        results = fetch_masks(scene, be, aoi, mask, clips_dir, refresh=refresh)
+        sides[key] = (scene, clip, results)
+
+    grid = Grid.for_bbox(aoi.bbox)
+    inside_count = int(_inside(aoi, grid).sum())
+    (sa, ca, ra), (sb, cb, rb) = sides["A"], sides["B"]
+    da, db = f"{sa.acquired_at:%Y-%m-%d}", f"{sb.acquired_at:%Y-%m-%d}"
+    stem = f"compare_{ca.png_path.stem}_{sb.id}"
+
+    left = [Overlay(ca.png_path, f"Sentinel-2 {da}", ca.bounds)]
+    right = [Overlay(cb.png_path, f"Sentinel-2 {db}", cb.bounds)]
+    shared, legend, stats = [], [], {"aoi": aoi.name, "date_a": da, "date_b": db, "masks": {}}
+    for res_a, res_b in zip(ra, rb, strict=True):
+        left.append(Overlay(res_a.png_path, f"Mask {res_a.name} ({da})", res_a.bounds, show=False))
+        right.append(Overlay(res_b.png_path, f"Mask {res_b.name} ({db})", res_b.bounds,
+                             show=False))
+        ch = compare_masks(res_a, res_b, grid.pixel_area_km2, inside_count,
+                           clips_dir / f"{stem}_{res_a.name}_change.png")
+        shared.append(Overlay(ch.png_path, f"Change: {ch.name}", res_a.bounds))
+        pct = "" if ch.net_percent is None else f" ({ch.net_percent:+.1f} %)"
+        line = (f"{ch.name}: {ch.area_a_km2:.2f} → {ch.area_b_km2:.2f} km², net "
+                f"{ch.net_km2:+.2f} km²{pct}; comparable area {ch.comparable_fraction:.0%}")
+        legend.append(line)
+        typer.echo(line)
+        stats["masks"][ch.name] = {
+            "area_a_km2": round(ch.area_a_km2, 4), "area_b_km2": round(ch.area_b_km2, 4),
+            "gained_km2": round(ch.gained_km2, 4), "lost_km2": round(ch.lost_km2, 4),
+            "comparable_fraction": round(ch.comparable_fraction, 4),
+        }
+    legend.append('<span style="color:#2ecc40">■</span> appeared in B &nbsp; '
+                  '<span style="color:#e63946">■</span> disappeared')
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"{stem}.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    html = make_compare_map(aoi, out_dir / f"{stem}.html", left=left, right=right,
+                            shared=shared, left_title=f"A — {da}", right_title=f"B — {db}",
+                            legend=legend, title=f"SinoN — {aoi.name}")
+    typer.echo(f"Stats : {out_dir / (stem + '.json')}\nMap   : {html}")
+    if open_map:
+        import webbrowser
+
+        webbrowser.open(html.resolve().as_uri())
+
+
 @app.command()
 def version() -> None:
     from sinon import __version__

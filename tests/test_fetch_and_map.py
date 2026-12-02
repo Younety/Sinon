@@ -12,7 +12,6 @@ pytest.importorskip("PIL")
 pytest.importorskip("shapely")
 
 from PIL import Image
-from rasterio.transform import from_origin
 
 from sinon.analysis.indices import boa_offset
 from sinon.aoi import AOI
@@ -23,43 +22,11 @@ from sinon.data.overpass import BBox, Candidate
 from sinon.report.maps import Overlay, make_map
 
 AREA = BBox(4.30, 51.90, 4.40, 51.95)  # inside the synthetic tile
-UTM = {"crs": "EPSG:32631", "transform": from_origin(585000, 5760000, 10, 10)}
-SIZE = 1200  # 12 km tile, roughly 4.23-4.41 E / 51.87-51.98 N
-
-
-def write_tif(path, data):
-    profile = {"driver": "GTiff", "width": SIZE, "height": SIZE, "count": data.shape[0],
-               "dtype": data.dtype, **UTM}
-    with rasterio.open(path, "w", **profile) as dst:
-        dst.write(data)
-    return str(path)
 
 
 @pytest.fixture
-def tile(tmp_path):
-    """Visual RGB tile + bands: the western half is water, the eastern half vegetation."""
-    rgb = np.zeros((3, SIZE, SIZE), dtype="uint8")
-    rgb[0] = np.linspace(1, 255, SIZE, dtype="uint8")[None, :]
-    rgb[1] = 120
-    rgb[2] = 90
-    half = SIZE // 2
-    green = np.full((1, SIZE, SIZE), 1000 + 600, dtype="uint16")  # offset 1000 included
-    nir = np.full((1, SIZE, SIZE), 1000 + 3000, dtype="uint16")
-    nir[0, :, :half] = 1000 + 200  # water: NIR much lower than green
-    red = np.full((1, SIZE, SIZE), 1000 + 400, dtype="uint16")
-    swir = np.full((1, SIZE, SIZE), 1000 + 1500, dtype="uint16")
-    swir[0, :, :half] = 1000 + 100  # water absorbs short-wave infrared
-    scl = np.full((1, SIZE, SIZE), 4, dtype="uint8")  # 4 = vegetation class, valid
-    scl[0, :100, :] = 9  # a strip of high cloud along the top
-    assets = {
-        "visual": write_tif(tmp_path / "TCI.tif", rgb),
-        "green": write_tif(tmp_path / "B03.tif", green),
-        "nir": write_tif(tmp_path / "B08.tif", nir),
-        "red": write_tif(tmp_path / "B04.tif", red),
-        "swir16": write_tif(tmp_path / "B11.tif", swir),
-        "scl": write_tif(tmp_path / "SCL.tif", scl),
-    }
-    return assets
+def tile(make_tile):
+    return make_tile()
 
 
 def scene_for(assets, cloud=5.0, day=20, **extra):
