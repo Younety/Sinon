@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
+  timeline pages.
+- Docs: related work (Global Water Watch), scenario ideas (`docs/IDEAS.md`).
+
 ## [0.2.0] — 2026-12-03
 
 ### Added

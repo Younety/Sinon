@@ -70,6 +70,7 @@ def test_compare_map_has_both_sides(make_tile, tmp_path):
     text = html.read_text(encoding="utf-8")
     assert "A — 2026-04-05" in text and "B — 2026-08-05" in text
     assert text.count("data:image/png;base64,") >= 3
+    assert text.count("Back to the area") == 2  # title and aria-label, on the left map only
 
 
 def test_masks_command_lists_catalogue():

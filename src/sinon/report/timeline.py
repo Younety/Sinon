@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from sinon.aoi import AOI
+from sinon.report.maps import home_button_js
 
 MAX_FRAME_PX = 1600
 LEAFLET = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist"
@@ -89,7 +90,8 @@ def make_timeline(points, mask: str, aoi: AOI, bounds: tuple[float, float, float
             .replace("__DATA__", json.dumps(rows))
             .replace("__AOI__", json.dumps(aoi.geometry))
             .replace("__BOUNDS__", json.dumps([[s, w], [n, e]]))
-            .replace("__MASK__", mask))
+            .replace("__MASK__", mask)
+            .replace("__HOME__", home_button_js("map", [[s, w], [n, e]])))
     path = out_dir / f"{stem}_timeline.html"
     path.write_text(page, encoding="utf-8")
     return path
@@ -138,6 +140,7 @@ L.tileLayer("__TILES__", { maxZoom: 18, attribution: "Esri, Maxar, Earthstar Geo
   .addTo(map);
 L.geoJSON(AOI, { style: { color: "#ffd400", weight: 2, fill: false } }).addTo(map);
 map.fitBounds(BOUNDS);
+__HOME__
 DATA.forEach(d => [d.frame, d.photo].forEach(src => {
   if (src) { const img = new Image(); img.src = src; }  // preload
 }));

@@ -18,6 +18,51 @@ BASEMAPS = (
 )
 
 
+# A "back to the area" button under the zoom buttons, for when one gets lost on the world
+# map. Plain Leaflet, shared by the folium maps and the timeline page.
+HOME_BUTTON_JS = """
+(function (map, bounds) {
+  var Home = L.Control.extend({
+    options: { position: "topleft" },
+    onAdd: function () {
+      var bar = L.DomUtil.create("div", "leaflet-bar leaflet-control");
+      var a = L.DomUtil.create("a", "", bar);
+      a.href = "#"; a.title = "Back to the area"; a.setAttribute("role", "button");
+      a.setAttribute("aria-label", "Back to the area"); a.innerHTML = "&#8982;";
+      a.style.fontSize = "18px";
+      L.DomEvent.disableClickPropagation(bar);
+      L.DomEvent.on(a, "click", function (e) { L.DomEvent.preventDefault(e); map.fitBounds(bounds); });
+      return bar;
+    }
+  });
+  new Home().addTo(map);
+})(__MAP__, __BOUNDS__);
+"""
+
+
+def home_button_js(map_var: str, bounds: list) -> str:
+    """JavaScript adding the button to the Leaflet map `map_var`; bounds [[s, w], [n, e]]."""
+    import json
+
+    return HOME_BUTTON_JS.replace("__MAP__", map_var).replace("__BOUNDS__", json.dumps(bounds))
+
+
+def _add_home_button(folium_map, bounds: list) -> None:
+    from branca.element import MacroElement
+    from jinja2 import Template
+
+    el = MacroElement()
+    el._name = "HomeButton"
+    el._template = Template(
+        "{% macro script(this, kwargs) %}"
+        + HOME_BUTTON_JS.replace("__MAP__", "{{ this._parent.get_name() }}")
+        .replace("__BOUNDS__", "{{ this.bounds|tojson }}")
+        + "{% endmacro %}"
+    )
+    el.bounds = bounds
+    folium_map.add_child(el)
+
+
 @dataclass(frozen=True)
 class Overlay:
     png: Path
@@ -76,6 +121,7 @@ def make_map(
 
     folium.LayerControl(collapsed=False).add_to(m)
     m.fit_bounds([[b.south, b.west], [b.north, b.east]])
+    _add_home_button(m, [[b.south, b.west], [b.north, b.east]])
     lines = "".join(f"<div>{line}</div>" for line in (legend or []))
     m.get_root().html.add_child(folium.Element(
         f'<div style="position:fixed;top:10px;left:50px;z-index:9999;background:white;'
@@ -136,6 +182,7 @@ def make_compare_map(
     ).add_to(m)
     folium.LayerControl(collapsed=False).add_to(m)
     m.fit_bounds([[b.south, b.west], [b.north, b.east]])
+    _add_home_button(m.m1, [[b.south, b.west], [b.north, b.east]])  # the other map follows
 
     lines = "".join(f"<div>{line}</div>" for line in (legend or []))
     box = ("position:fixed;z-index:9999;background:white;padding:6px 10px;border-radius:4px;"

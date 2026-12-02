@@ -210,6 +210,7 @@ def test_timeline_page_lists_every_kept_pass(make_tile, tmp_path):
     assert data[2]["filled"] > data[0]["filled"]
     assert all((tmp_path / d["frame"]).exists() for d in data)
     assert all(d["photo"] and (tmp_path / d["photo"]).exists() for d in data)
+    assert "Back to the area" in html
 
 
 def test_estimated_pixels_drawn_paler_islands_stay_dry(make_tile, tmp_path):

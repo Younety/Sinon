@@ -134,6 +134,7 @@ def test_map_is_self_contained(tile, tmp_path):
     text = html.read_text(encoding="utf-8")
     assert "data:image/png;base64," in text
     assert "Tank farm" in text and "Test zone" in text and "water: 1.00 km²" in text
+    assert "Back to the area" in text
 
 
 def test_overview_level_and_auto_resolution():
