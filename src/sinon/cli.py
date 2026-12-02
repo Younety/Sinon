@@ -343,6 +343,9 @@ def series(
         0.7, help="Min share of the AOI that must be visible (no cloud, snow or ice) to keep a pass; "
         "the hidden rest is estimated from the series"
     ),
+    resolution: float = typer.Option(
+        0.0, help="Pixel size in metres (10, 20, 40...); 0 = automatic from the area size"
+    ),
     max_scenes: int = typer.Option(1000, help="Max scenes requested from the catalogue"),
     workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
     backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
@@ -373,11 +376,14 @@ def series(
         status = "ok" if isinstance(outcome, SeriesPoint) else f"skipped: {outcome.reason}"
         typer.echo(f"  [{i}/{n}] {scene.acquired_at:%Y-%m-%d} {status}")
 
-    typer.echo(f"Scenes from {be.name}, {start:%Y-%m-%d} → {end:%Y-%m-%d}:")
+    from sinon.data.fetch import auto_resolution
+
+    res = resolution or auto_resolution(aoi.bbox)
+    typer.echo(f"Scenes from {be.name}, {start:%Y-%m-%d} → {end:%Y-%m-%d}, {res:g} m pixels:")
     points, rejected, truncated = build_series(
         be, aoi, start.date(), end.date(), mask, cache_dir / "clips", max_cloud=max_cloud,
         min_valid=min_clear, max_scenes=max_scenes, refresh=refresh,
-        workers=min(max(workers, 1), 8), progress=progress)
+        workers=min(max(workers, 1), 8), progress=progress, resolution_m=res)
     if truncated:
         typer.echo(f"The catalogue returned {max_scenes} scenes: older passes may be missing. "
                    "Shorten the period or raise --max-scenes.", err=True)
@@ -497,6 +503,9 @@ def validate(
     buffer: float = typer.Option(
         0.0, help="Grow the outline by this many metres (mapped shore below the full level)"
     ),
+    resolution: float = typer.Option(
+        0.0, help="Pixel size in metres (10, 20, 40...); 0 = automatic from the area size"
+    ),
     max_scenes: int = typer.Option(1000, help="Max scenes requested from the catalogue"),
     workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
@@ -537,8 +546,11 @@ def validate(
     aoi = aoi.buffered(buffer)
     typer.echo(f"Outline area: {aoi.area_km2:.1f} km²")
 
+    from sinon.data.fetch import auto_resolution
+
+    res = resolution or auto_resolution(aoi.bbox)
     be = choose_backend(SENTINEL_2_L2A)
-    typer.echo(f"Satellite series from {be.name}...")
+    typer.echo(f"Satellite series from {be.name}, {res:g} m pixels...")
 
     def progress(i, n, scene, outcome):
         if i % 10 == 0 or i == n:
@@ -546,7 +558,8 @@ def validate(
 
     points, rejected, truncated = build_series(
         be, aoi, start.date(), end.date(), ["water"], cache_dir / "clips", min_valid=min_clear,
-        max_scenes=max_scenes, workers=min(max(workers, 1), 8), progress=progress)
+        max_scenes=max_scenes, workers=min(max(workers, 1), 8), progress=progress,
+        resolution_m=res)
     if truncated:
         typer.echo("Catalogue limit reached: shorten the period or raise --max-scenes.", err=True)
     _summarise_rejections(rejected)

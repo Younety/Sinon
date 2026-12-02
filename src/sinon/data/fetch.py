@@ -32,6 +32,7 @@ BAND_ASSETS = {
 }
 
 RESOLUTION_M = 10.0
+MAX_PIXELS = 4e6  # above this, auto_resolution picks a coarser grid
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Grid:
     north: float
     width: int
     height: int
+    resolution_m: float = RESOLUTION_M
 
     @classmethod
     def for_bbox(cls, bbox: BBox, resolution_m: float = RESOLUTION_M) -> Grid:
@@ -52,7 +54,7 @@ class Grid:
         dy = resolution_m / 110_540  # degrees of latitude per pixel
         width = max(1, math.ceil((bbox.east - bbox.west) / dx))
         height = max(1, math.ceil((bbox.north - bbox.south) / dy))
-        return cls(bbox.west, bbox.south, bbox.east, bbox.north, width, height)
+        return cls(bbox.west, bbox.south, bbox.east, bbox.north, width, height, resolution_m)
 
     @property
     def transform(self):
@@ -66,7 +68,7 @@ class Grid:
 
     @property
     def pixel_area_km2(self) -> float:
-        return RESOLUTION_M**2 / 1e6
+        return self.resolution_m**2 / 1e6
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,18 @@ class MaskResult:
     bounds: tuple[float, float, float, float]
     mask: object = None  # boolean array on the common grid, kept for comparisons
     valid: object = None  # boolean array: pixels that could be judged (in AOI, data, no cloud)
+
+
+def auto_resolution(bbox: BBox, max_pixels: float = MAX_PIXELS) -> float:
+    """Finest of 10, 20, 40, 80 m keeping the grid under `max_pixels`. Sentinel-2 files
+    carry reduced-resolution copies (overviews), so a coarser grid also means proportionally
+    fewer bytes downloaded: 20 m reads a quarter of the data of 10 m. For a lake of tens of
+    km², the area changes by well under 1 % (only shore pixels are affected)."""
+    for res in (10.0, 20.0, 40.0, 80.0):
+        g = Grid.for_bbox(bbox, res)
+        if g.width * g.height <= max_pixels:
+            return res
+    return 80.0
 
 
 def _as_aoi(area: AOI | BBox) -> AOI:
@@ -151,13 +165,29 @@ def _read_on_grid(href: str, grid: Grid, *, categorical: bool = False):
     from rasterio.warp import transform_bounds
 
     resampling = Resampling.nearest if categorical else Resampling.bilinear
-    with _gdal_env(), rasterio.open(href) as src:
-        w, s, e, n = transform_bounds(src.crs, "EPSG:4326", *src.bounds)
-        if grid.east <= w or grid.west >= e or grid.north <= s or grid.south >= n:
-            raise ValueError("area of interest does not intersect the scene")
-        with WarpedVRT(src, crs="EPSG:4326", transform=grid.transform, width=grid.width,
-                       height=grid.height, resampling=resampling, nodata=0) as vrt:
+    with _gdal_env():
+        with rasterio.open(href) as src:
+            w, s, e, n = transform_bounds(src.crs, "EPSG:4326", *src.bounds)
+            if grid.east <= w or grid.west >= e or grid.north <= s or grid.south >= n:
+                raise ValueError("area of interest does not intersect the scene")
+            level = _overview_level(abs(src.res[0]), src.overviews(1), grid.resolution_m)
+        # Read a reduced-resolution copy when the grid is coarser than the file: far fewer
+        # bytes over the network (the file's header is already in GDAL's cache).
+        opts = {"OVERVIEW_LEVEL": level} if level >= 0 else {}
+        with rasterio.open(href, **opts) as src, WarpedVRT(
+                src, crs="EPSG:4326", transform=grid.transform, width=grid.width,
+                height=grid.height, resampling=resampling, nodata=0) as vrt:
             return vrt.read()
+
+
+def _overview_level(native_m: float, factors: list[int], target_m: float) -> int:
+    """Index of the coarsest overview still at least as fine as the target, or -1 for the
+    full-resolution data."""
+    level = -1
+    for i, f in enumerate(sorted(factors)):
+        if native_m * f <= target_m * 1.01:
+            level = i
+    return level
 
 
 def _write_tif(path: Path, data, grid: Grid) -> None:
@@ -177,10 +207,12 @@ def _inside(aoi: AOI, grid: Grid):
                          transform=grid.transform, invert=True)
 
 
-def _stem(scene: SceneRef | Sequence[SceneRef], aoi: AOI) -> str:
+def _stem(scene: SceneRef | Sequence[SceneRef], aoi: AOI,
+          resolution_m: float = RESOLUTION_M) -> str:
     scenes = _as_list(scene)
     extra = f"+{len(scenes) - 1}" if len(scenes) > 1 else ""
-    return f"{scenes[0].id}{extra}_{JsonCache.key(aoi.geometry)[:10]}"
+    res = "" if resolution_m == RESOLUTION_M else f"_{resolution_m:g}m"
+    return f"{scenes[0].id}{extra}_{JsonCache.key(aoi.geometry)[:10]}{res}"
 
 
 def _mosaic(scenes: list[SceneRef], backend: DataBackend, band: str, grid: Grid, aoi: AOI,
@@ -191,7 +223,8 @@ def _mosaic(scenes: list[SceneRef], backend: DataBackend, band: str, grid: Grid,
     merging, because two tiles may need different corrections."""
     out = None
     for sc in scenes:
-        raw = _band(sc, backend, band, grid, out_dir / f"{_stem(sc, aoi)}_{band}.tif", refresh)
+        raw = _band(sc, backend, band, grid,
+                    out_dir / f"{_stem(sc, aoi, grid.resolution_m)}_{band}.tif", refresh)
         val = convert(raw, sc) if convert else raw
         if out is None:
             out, filled = val.copy(), raw != 0
@@ -261,14 +294,15 @@ def _band(scene: SceneRef, backend: DataBackend, band: str, grid: Grid, cache_pa
 
 def aoi_cloud_free_fraction(scene: SceneRef | Sequence[SceneRef], backend: DataBackend,
                             area: AOI | BBox,
-                            out_dir: Path, *, refresh: bool = False) -> float | None:
+                            out_dir: Path, *, refresh: bool = False,
+                            resolution_m: float = RESOLUTION_M) -> float | None:
     """Cloud-free share of the AOI from the scene classification layer alone: one small 20 m
     band, so a cloudy pass can be rejected before the other bands are downloaded.
     Returns None when the scene has no classification layer."""
     from sinon.analysis.indices import valid_pixels
 
     aoi = _as_aoi(area)
-    grid = Grid.for_bbox(aoi.bbox)
+    grid = Grid.for_bbox(aoi.bbox, resolution_m)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
         scl, _ = _mosaic(_as_list(scene), backend, "scl", grid, aoi, out_dir, refresh)
@@ -280,8 +314,8 @@ def aoi_cloud_free_fraction(scene: SceneRef | Sequence[SceneRef], backend: DataB
 
 
 def fetch_masks(scene: SceneRef | Sequence[SceneRef], backend: DataBackend, area: AOI | BBox,
-                masks: list[str],
-                out_dir: Path, *, refresh: bool = False) -> list[MaskResult]:
+                masks: list[str], out_dir: Path, *, refresh: bool = False,
+                resolution_m: float = RESOLUTION_M) -> list[MaskResult]:
     """Compute masks over the AOI; clouds, shadows and pixels outside the AOI excluded.
     `scene` may be several same-day scenes (adjacent tiles of one pass), merged per band."""
     from sinon.analysis.indices import (
@@ -301,9 +335,9 @@ def fetch_masks(scene: SceneRef | Sequence[SceneRef], backend: DataBackend, area
         raise NotImplementedError("masks need Sentinel-2 L2A")
 
     aoi = _as_aoi(area)
-    grid = Grid.for_bbox(aoi.bbox)
+    grid = Grid.for_bbox(aoi.bbox, resolution_m)
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = _stem(scene, aoi)
+    stem = _stem(scene, aoi, resolution_m)
     # Every mask needs at least one band to know where data exists.
     needed = sorted({b for m in masks for b in MASKS[m].bands} or {"green"})
 

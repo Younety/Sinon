@@ -83,7 +83,12 @@ passes left out are listed with the reason.
 
 It also writes a map with a date slider (`outputs/series_…_timeline.html`): drag it, or press
 Play, to watch the area change pass after pass, with the measured area of each date and the
-series below. `--no-timeline` skips it. An area that straddles two satellite tiles is handled:
+series below. `--no-timeline` skips it.
+
+Large areas are measured on a coarser grid (20 m above about 400 km² of bounding box, then
+40 m, 80 m), read from the reduced-resolution copies stored in the Sentinel-2 files: four
+times fewer bytes per step. `--resolution 10` forces full resolution; `--workers 8` downloads
+more passes in parallel. An area that straddles two satellite tiles is handled:
 the tiles of the same pass are merged.
 
 ### Validation against official data

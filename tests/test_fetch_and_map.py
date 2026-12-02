@@ -134,3 +134,16 @@ def test_map_is_self_contained(tile, tmp_path):
     text = html.read_text(encoding="utf-8")
     assert "data:image/png;base64," in text
     assert "Tank farm" in text and "Test zone" in text and "water: 1.00 km²" in text
+
+
+def test_overview_level_and_auto_resolution():
+    from sinon.data.fetch import _overview_level, auto_resolution
+
+    assert _overview_level(10, [2, 4, 8, 16], 10) == -1  # full resolution
+    assert _overview_level(10, [2, 4, 8, 16], 20) == 0
+    assert _overview_level(10, [2, 4, 8, 16], 40) == 1
+    assert _overview_level(20, [2, 4, 8], 20) == -1
+    assert _overview_level(20, [], 80) == -1
+    assert auto_resolution(BBox(4.30, 51.90, 4.40, 51.95)) == 10  # ~38 km²
+    assert auto_resolution(BBox(-5.6, 38.8, -5.1, 39.1)) == 20  # ~1 450 km²
+    assert auto_resolution(BBox(-6.0, 38.6, -5.0, 39.2)) == 40  # ~5 200 km²

@@ -91,7 +91,7 @@ def passes_per_day(scenes: list[SceneRef], aoi: AOI, full: float = 0.99) -> list
     return passes
 
 
-def _process(scenes, backend, aoi, masks, cache_dir, min_valid, refresh):
+def _process(scenes, backend, aoi, masks, cache_dir, min_valid, refresh, resolution_m):
     scene = scenes[0]
     d = scene.acquired_at.date()
     ids = "+".join(s.id for s in scenes)
@@ -99,10 +99,12 @@ def _process(scenes, backend, aoi, masks, cache_dir, min_valid, refresh):
     if cov < 0.99:
         return Rejected(d, ids, f"covers only {cov:.0%} of the area"), None
     # Cheap check first: the classification band alone tells whether the area is clear.
-    clear = aoi_cloud_free_fraction(scenes, backend, aoi, cache_dir, refresh=refresh)
+    clear = aoi_cloud_free_fraction(scenes, backend, aoi, cache_dir, refresh=refresh,
+                                    resolution_m=resolution_m)
     if clear is not None and clear < min_valid:
         return Rejected(d, ids, f"only {clear:.0%} of the area cloud-free"), None
-    results = fetch_masks(scenes, backend, aoi, masks, cache_dir, refresh=refresh)
+    results = fetch_masks(scenes, backend, aoi, masks, cache_dir, refresh=refresh,
+                          resolution_m=resolution_m)
     main = next((r for r in results if r.name != "clouds"), results[0])
     if main.valid_fraction < min_valid:
         return Rejected(d, ids, f"only {main.valid_fraction:.0%} of the area judgeable "
@@ -168,15 +170,18 @@ def flag_outliers(points: list[SeriesPoint], name: str) -> None:
 def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: list[str],
                  cache_dir: Path, *, max_cloud: float = 60.0, min_valid: float = 0.7,
                  max_scenes: int = 1000, refresh: bool = False, workers: int = 4,
-                 progress=None) -> tuple[list[SeriesPoint], list[Rejected], bool]:
+                 progress=None, resolution_m: float | None = None) -> tuple[list[SeriesPoint], list[Rejected], bool]:
     """Returns (points, rejected, truncated). `truncated` means the catalogue returned
     `max_scenes` results, so older passes may be missing: shorten the period or raise it.
+    `resolution_m` None picks it from the size of the area (see fetch.auto_resolution).
 
     Passes are processed `workers` at a time: the time goes into waiting for remote reads,
     not into computing, so a few parallel downloads divide the duration accordingly. Four is
     a modest load for cloud object stores (S3, Azure) built for many concurrent readers.
     """
-    from sinon.data.fetch import Grid
+    from sinon.data.fetch import Grid, auto_resolution
+
+    res = resolution_m or auto_resolution(aoi.bbox)
 
     scenes = backend.search(SENTINEL_2_L2A, aoi.bbox, start, end,
                             max_cloud_cover=max_cloud, limit=max_scenes)
@@ -185,7 +190,7 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
     kept, rejected = [], []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = {pool.submit(_process, s, backend, aoi, masks, cache_dir, min_valid,
-                               refresh): s for s in candidates}
+                               refresh, res): s for s in candidates}
         for i, fut in enumerate(as_completed(futures), 1):
             outcome, results = fut.result()
             if progress:
@@ -197,7 +202,7 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
     kept.sort(key=lambda pr: pr[0].day)
     rejected.sort(key=lambda r: r.day)
 
-    fill_gaps(kept, Grid.for_bbox(aoi.bbox).pixel_area_km2)
+    fill_gaps(kept, Grid.for_bbox(aoi.bbox, res).pixel_area_km2)
     points = [p for p, _ in kept]
     for name in masks:
         flag_outliers(points, name)
