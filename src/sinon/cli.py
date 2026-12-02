@@ -343,7 +343,7 @@ def series(
         0.7, help="Min share of the AOI that must be visible (no cloud, snow or ice) to keep a pass; "
         "the hidden rest is estimated from the series"
     ),
-    max_scenes: int = typer.Option(100, help="Max scenes requested from the catalogue"),
+    max_scenes: int = typer.Option(1000, help="Max scenes requested from the catalogue"),
     workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
     backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
@@ -470,7 +470,10 @@ def validate(
     place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
     aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the reservoir"),
     min_clear: float = typer.Option(0.7, help="Min visible share of the reservoir per pass"),
-    max_scenes: int = typer.Option(100, help="Max scenes requested from the catalogue"),
+    buffer: float = typer.Option(
+        0.0, help="Grow the outline by this many metres (mapped shore below the full level)"
+    ),
+    max_scenes: int = typer.Option(1000, help="Max scenes requested from the catalogue"),
     workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
     out_dir: Path = typer.Option(Path("outputs"), help="Where chart and JSON go"),
@@ -507,6 +510,8 @@ def validate(
         chosen = pool[min(place_index, len(pool) - 1)]
         typer.echo(f"Outline: {chosen.name} ({chosen.category}, OpenStreetMap)")
         aoi = chosen.to_aoi()
+    aoi = aoi.buffered(buffer)
+    typer.echo(f"Outline area: {aoi.area_km2:.1f} km²")
 
     be = choose_backend(SENTINEL_2_L2A)
     typer.echo(f"Satellite series from {be.name}...")
@@ -522,6 +527,12 @@ def validate(
         typer.echo("Catalogue limit reached: shorten the period or raise --max-scenes.", err=True)
     pairs = match(points, readings)
     sc = score(pairs)
+    if points:
+        top = max(p.filled_km2.get("water", p.areas_km2.get("water", 0.0)) for p in points)
+        if top >= 0.95 * aoi.area_km2:
+            typer.echo(f"Warning: the water fills {top / aoi.area_km2:.0%} of the outline at its "
+                       "highest: the outline probably cuts off part of the lake, so high levels "
+                       "are flattened. Retry with --buffer 300 or a wider --aoi.", err=True)
     typer.echo(f"{len(points)} passes kept, {len(rejected)} rejected, {sc.n} matched with an "
                f"official reading (≤ 4 days apart)")
     typer.echo(f"Spearman ρ = {sc.spearman:.3f}   Pearson r = {sc.pearson:.3f}")

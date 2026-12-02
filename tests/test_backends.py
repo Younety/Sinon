@@ -113,3 +113,50 @@ def test_invalid_requests_rejected():
         backend.search(SENTINEL_5P_NO2, ROTTERDAM, date(2026, 1, 1), date(2026, 1, 2))
     with pytest.raises(ValueError):
         backend.search(SENTINEL_2_L2A, ROTTERDAM, date(2026, 1, 2), date(2026, 1, 1))
+
+
+def test_search_follows_next_pages():
+    import httpx
+
+    from sinon.cache import JsonCache
+
+    def feat(i):
+        return {"id": f"S{i}", "bbox": [0, 0, 1, 1], "geometry": None,
+                "properties": {"datetime": f"2025-01-{i + 1:02d}T10:00:00Z"}, "assets": {}}
+
+    calls = []
+
+    def handler(request):
+        import json as _json
+
+        body = _json.loads(request.content)
+        calls.append(body)
+        if "next" not in body:
+            return httpx.Response(200, json={"features": [feat(0), feat(1)], "links": [
+                {"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search",
+                 "method": "POST", "merge": True, "body": {"next": "tok"}}]})
+        return httpx.Response(200, json={"features": [feat(2)], "links": []})
+
+    import tempfile
+    from pathlib import Path
+
+    from sinon.data.backends.stac import EarthSearch
+
+    backend = EarthSearch(client=httpx.Client(transport=httpx.MockTransport(handler)),
+                          cache=JsonCache(Path(tempfile.mkdtemp())))
+    scenes = backend.search(SENTINEL_2_L2A, ROTTERDAM, date(2025, 1, 1), date(2025, 1, 31),
+                            limit=500)
+    assert [s.id for s in scenes] == ["S0", "S1", "S2"]
+    assert len(calls) == 2 and calls[1]["next"] == "tok" and calls[1]["collections"]
+
+
+def test_aoi_area_and_buffer():
+    from sinon.aoi import AOI
+    from sinon.data.overpass import BBox
+
+    aoi = AOI.from_bbox(BBox(-2.80, 40.40, -2.70, 40.45))
+    assert 45 < aoi.area_km2 < 48  # 8.48 km x 5.57 km
+    grown = aoi.buffered(500)
+    # each side moves out by 0.5 km (square corners)
+    assert abs(grown.area_km2 - (8.48 + 1) * (5.57 + 1)) < 1.0
+    assert aoi.buffered(0) is aoi

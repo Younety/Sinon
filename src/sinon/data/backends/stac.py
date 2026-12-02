@@ -25,6 +25,7 @@ from sinon.data.backends.base import (
 from sinon.data.overpass import BBox
 
 USER_AGENT = "sinon-eo (github.com/Younety/sinon)"
+PAGE_SIZE = 100
 
 
 def _parse_datetime(value: str) -> datetime:
@@ -68,15 +69,32 @@ class StacBackend(DataBackend):
         if end < start:
             raise ValueError("end date is before start date")
         spec = self.collections[collection]
-        body = self._search_body(spec, bbox, start, end, max_cloud_cover, limit)
-        key = self._cache.key(self.url, body)
+        # Catalogues cap a page at about 100 items: follow the "next" links until `limit`
+        # scenes are collected, one cached request per page.
+        body = self._search_body(spec, bbox, start, end, max_cloud_cover, min(limit, PAGE_SIZE))
         age_days = (datetime.now(timezone.utc).date() - end).days
-        payload = None if self._refresh else self._cache.get(key, search_ttl(age_days))
-        if payload is None:
-            resp = polite_request(self._client, "POST", f"{self.url}/search", json=body,
-                                  throttle=self._throttle)
-            payload = resp.json()
-            self._cache.set(key, payload)
+        method, url = "POST", f"{self.url}/search"
+        features: list[dict] = []
+        while True:
+            key = self._cache.key(url, body)
+            payload = None if self._refresh else self._cache.get(key, search_ttl(age_days))
+            if payload is None:
+                kwargs = {"json": body} if method == "POST" else {}
+                resp = polite_request(self._client, method, url, throttle=self._throttle, **kwargs)
+                payload = resp.json()
+                self._cache.set(key, payload)
+            page = payload.get("features", [])
+            features.extend(page)
+            nxt = next((ln for ln in payload.get("links", []) if ln.get("rel") == "next"), None)
+            if not page or nxt is None or len(features) >= limit:
+                break
+            method = nxt.get("method", "GET").upper()
+            url = nxt["href"]
+            if method == "POST":
+                body = {**body, **nxt["body"]} if nxt.get("merge") else nxt.get("body", body)
+            else:
+                body = {"next": url}  # only used as the cache key
+        payload = {"features": features[:limit]}
         scenes = []
         for feat in payload.get("features", []):
             props = feat.get("properties", {})

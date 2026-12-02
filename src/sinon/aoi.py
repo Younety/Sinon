@@ -55,3 +55,32 @@ class AOI:
         from shapely.geometry import Point
 
         return self.shape.covers(Point(lon, lat))
+
+    @property
+    def area_km2(self) -> float:
+        """Area on the ground, with the local scale at the centroid (error < 0.5 % for an
+        area a few tens of kilometres across)."""
+        import math
+
+        geom = self.shape
+        lat = math.radians(geom.centroid.y)
+        return geom.area * 111.32**2 * math.cos(lat)
+
+    def buffered(self, metres: float) -> AOI:
+        """Outline grown by `metres` on every side, e.g. when a mapped lake shore is lower
+        than the reservoir's full level."""
+        import math
+
+        from shapely.geometry import mapping
+
+        if metres <= 0:
+            return self
+        geom = self.shape
+        # Degrees per metre differ in latitude and longitude: buffer in a locally scaled frame.
+        kx = 111_320 * math.cos(math.radians(geom.centroid.y))
+        from shapely.affinity import scale
+
+        local = scale(geom, xfact=kx / 111_320, yfact=1.0, origin=geom.centroid)
+        grown = local.buffer(metres / 111_320, join_style=2)
+        back = scale(grown, xfact=111_320 / kx, yfact=1.0, origin=geom.centroid)
+        return AOI(mapping(back), f"{self.name} (+{metres:.0f} m)")

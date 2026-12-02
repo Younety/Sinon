@@ -136,7 +136,7 @@ def flag_outliers(points: list[SeriesPoint], name: str) -> None:
 
 def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: list[str],
                  cache_dir: Path, *, max_cloud: float = 60.0, min_valid: float = 0.7,
-                 max_scenes: int = 100, refresh: bool = False, workers: int = 4,
+                 max_scenes: int = 1000, refresh: bool = False, workers: int = 4,
                  progress=None) -> tuple[list[SeriesPoint], list[Rejected], bool]:
     """Returns (points, rejected, truncated). `truncated` means the catalogue returned
     `max_scenes` results, so older passes may be missing: shorten the period or raise it.

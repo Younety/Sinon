@@ -21,6 +21,9 @@
   downloaded automatically at most once a week (conditional request, cached CSV).
 - `sinon validate`: satellite water area vs. official storage for a reservoir found by name;
   Spearman and Pearson correlations, overlay chart and scatter plot, JSON output.
+  `--buffer` grows the outline, and a warning flags an outline that cuts off the lake.
+- Catalogue searches follow the STAC "next" pages: long periods are no longer cut to the
+  latest 100 scenes (default cap raised to 1000).
 
 ### Fixed
 - Snow or ice on a lake no longer counts as dry land for the water mask: those pixels are

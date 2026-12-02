@@ -16,7 +16,7 @@ import time
 import unicodedata
 import zipfile
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -146,7 +146,7 @@ def load(csv_path: Path) -> dict[str, list[Reading]]:
     with gzip.open(csv_path, "rt", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             data.setdefault(row["reservoir"], []).append(Reading(
-                datetime.strptime(row["date"], "%Y-%m-%d").date(),
+                date.fromisoformat(row["date"]),
                 float(row["volume_hm3"]), float(row["capacity_hm3"])))
     for readings in data.values():
         readings.sort(key=lambda r: r.day)
