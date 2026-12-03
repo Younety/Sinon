@@ -114,3 +114,14 @@ def test_report_has_summary_rows_failures_and_delta(lakes, tmp_path):
 
 def test_code_revision_outside_git_is_empty(tmp_path):
     assert bm.code_revision(tmp_path) == ""
+
+
+def test_period_is_campaign_cut_to_the_reference():
+    from sinon.reference.base import RefReading
+
+    refs = [RefReading(date(2017, 3, 1), 1.0, "hm3", "volume"),
+            RefReading(date(2020, 12, 31), 2.0, "hm3", "volume")]
+    assert bm.overlap(date(2017, 1, 1), date(2025, 12, 31), refs) == (date(2017, 3, 1),
+                                                                      date(2020, 12, 31))
+    assert bm.overlap(date(2024, 1, 1), date(2025, 12, 31), refs) is None
+    assert bm.overlap(date(2024, 1, 1), date(2025, 12, 31), []) is None

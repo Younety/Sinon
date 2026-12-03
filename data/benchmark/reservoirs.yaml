@@ -208,7 +208,7 @@ lakes:
     hemisphere: N
     place: Lake Mead
     kind: reservoir
-    reference: {source: resopsus, ref: null}
+    reference: {source: resopsus, ref: "610"}
     difficulties: [arid, relief-shadows, indented-shore, drying]
     note: 'Record low 2022; ResOpsUS daily storage to 2020, Hydroweb after.'
   - id: powell-us
@@ -218,7 +218,7 @@ lakes:
     hemisphere: N
     place: Lake Powell
     kind: reservoir
-    reference: {source: resopsus, ref: null}
+    reference: {source: resopsus, ref: "597"}
     difficulties: [relief-shadows, indented-shore, multi-tile, arid]
     note: 'Deep canyons: shadows and narrow arms below 20 m pixels.'
   - id: oroville-us
@@ -228,7 +228,7 @@ lakes:
     hemisphere: N
     place: Lake Oroville
     kind: reservoir
-    reference: {source: resopsus, ref: null}
+    reference: {source: resopsus, ref: "148"}
     difficulties: [relief-shadows, indented-shore, drying]
     note: 'Large swings between drought (2021) and full (2017, 2019, 2023).'
   - id: elephant-butte-us
@@ -236,11 +236,41 @@ lakes:
     country: US
     continent: North America
     hemisphere: N
-    place: Elephant Butte Reservoir
+    place: Elephant Butte Lake
     kind: reservoir
-    reference: {source: resopsus, ref: null}
+    reference: {source: resopsus, ref: "657"}  # GRanD names it "Elephant Butte Dike"
     difficulties: [turbid, drying, arid]
     note: 'Often below 10 % of capacity; muddy delta at the north end.'
+  - id: rifle-gap-us
+    name: Rifle Gap
+    country: US
+    continent: North America
+    hemisphere: N
+    place: Rifle Gap Reservoir
+    kind: reservoir
+    reference: {source: resopsus, ref: "507"}
+    difficulties: [small, drying, relief-shadows]
+    note: 'About 1 km² in Colorado; storage given to 0.01 hm³, from nearly empty to full.'
+  - id: hyrum-us
+    name: Hyrum
+    country: US
+    continent: North America
+    hemisphere: N
+    place: Hyrum Reservoir
+    kind: reservoir
+    reference: {source: resopsus, ref: "431"}
+    difficulties: [small, snow-ice]
+    note: 'About 2 km² in Utah; frozen in winter; storage 3.6-18.4 hm³ in 2017-2020.'
+  - id: cottage-grove-us
+    name: Cottage Grove
+    country: US
+    continent: North America
+    hemisphere: N
+    place: Cottage Grove Lake, Oregon
+    kind: reservoir
+    reference: {source: resopsus, ref: "99"}
+    difficulties: [small, haze]
+    note: 'About 4 km² in rainy western Oregon (cloud most of the winter); drawn down each autumn.'
   - id: manicouagan-ca
     name: Manicouagan
     country: CA

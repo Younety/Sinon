@@ -64,6 +64,13 @@
 - `sinon sites export` writes compact GeoJSON with coordinates rounded to 6 decimals, and
   `--simplify METRES`. Example export: `data/sites/reservoirs_es.geojson` (359 reservoirs,
   10 m simplification, ODbL).
+- ResOpsUS reference source (679 US reservoirs, daily storage or elevation to 2020,
+  CC BY 4.0): downloaded once from Zenodo, compact local table. Seven US lakes in the
+  benchmark, three of them small (1-4 km²).
+- Benchmark: each lake keeps the part of the campaign (default 2017–2025) that its
+  reference covers; the report shows that period.
+- Timeline page: the chart has a date axis, a water-area axis and, after `validate`, the
+  reference curve on a second axis; the readout shows the reference value of the day.
 - `sinon benchmark`: validates every lake of `data/benchmark/reservoirs.yaml` (30 lakes,
   six continents, both hemispheres, tagged by difficulty), resumable per run, `--compare-to`
   an earlier run, writes `docs/BENCHMARK.md` (table, median and distribution of ρ, failures

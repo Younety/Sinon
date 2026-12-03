@@ -152,6 +152,18 @@ class RunStore:
                 for p in sorted(self.dir.glob("*.json"))}
 
 
+def overlap(start: date, end: date, readings) -> tuple[date, date] | None:
+    """Period of one lake: the campaign's, cut to the dates its reference covers (ResOpsUS
+    ends in 2020, some MITECO series stopped years ago). None when they do not meet; the
+    lake is then reported without downloading anything."""
+    if not readings:
+        return None
+    first = min(r.day for r in readings)
+    last = max(r.day for r in readings)
+    lo, hi = max(start, first), min(end, last)
+    return (lo, hi) if lo <= hi else None
+
+
 def classify(n: int) -> str:
     return VALIDATED if n >= MIN_N else INSUFFICIENT
 
@@ -199,6 +211,11 @@ def _fmt(x: float | None, digits: int = 2) -> str:
     return "–" if x is None or math.isnan(x) else f"{x:.{digits}f}"
 
 
+def _period(r: Result) -> str:
+    p = r.extra.get("period") if r.extra else None
+    return f"{p[0][:7]} → {p[1][:7]}" if p else "–"
+
+
 def summary(results: list[Result]) -> dict:
     ok = [r for r in results if r.status == VALIDATED and r.spearman is not None]
     rho = [r.spearman for r in ok]
@@ -234,7 +251,8 @@ def write_report(path: Path, lakes: list[Lake], results: dict[str, Result], *, r
         "the median area). A lake counts as validated with at least "
         f"{MIN_N} matched dates (reading ≤ 4 days from the pass)."),
         "",
-        f"Run `{run_name}`, period {start} → {end}, SinoN {', '.join(versions) or '?'}.",
+        (f"Run `{run_name}`, campaign {start} → {end} (each lake: the part its reference "
+        f"covers), SinoN {', '.join(versions) or '?'}."),
         "",
         "## Summary",
         "",
@@ -249,9 +267,9 @@ def write_report(path: Path, lakes: list[Lake], results: dict[str, Result], *, r
         "## Lakes",
         "",
     ]
-    head = "| Lake | Country | Difficulties | Status | n | ρ | r | Gap (% median) | Area range " \
-           "(km²) | Pixel (m) | Outline | Reference |"
-    sep = "|---|---|---|---|---|---|---|---|---|---|---|---|"
+    head = ("| Lake | Country | Difficulties | Status | Period | n | ρ | r | Gap (% median) "
+            "| Area range (km²) | Pixel (m) | Outline | Reference |")
+    sep = "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     if previous is not None:
         head += f" Δρ vs `{previous_name}` |"
         sep += "---|"
@@ -261,7 +279,7 @@ def write_report(path: Path, lakes: list[Lake], results: dict[str, Result], *, r
         area = (f"{r.area_min_km2:.2f}–{r.area_max_km2:.2f}"
                 if r.area_min_km2 is not None and r.area_max_km2 is not None else "–")
         line = (f"| {lk.name} | {lk.country} ({lk.hemisphere}) | {', '.join(lk.difficulties)} "
-                f"| {r.status} | {r.n or '–'} | {_fmt(r.spearman, 3)} | {_fmt(r.pearson, 3)} "
+                f"| {r.status} | {_period(r)} | {r.n or '–'} | {_fmt(r.spearman, 3)} | {_fmt(r.pearson, 3)} "
                 f"| {_fmt(r.monotone_gap_pct, 1)} | {area} | {_fmt(r.resolution_m, 0)} "
                 f"| {r.outline or '–'} | {r.reference or lk.reference_source or '–'} |")
         if previous is not None:

@@ -196,6 +196,7 @@ def test_timeline_page_lists_every_kept_pass(make_tile, tmp_path):
     import json as _json
 
     from sinon.data.fetch import Grid
+    from sinon.reference.base import RefReading
     from sinon.report.timeline import make_timeline
 
     scenes = [s2(make_tile(water_until=f), d) for f, d in ((0.5, 2), (0.6, 12), (0.8, 22))]
@@ -203,8 +204,15 @@ def test_timeline_page_lists_every_kept_pass(make_tile, tmp_path):
                                 ["water"], tmp_path / "clips")
     page = make_timeline(points, "water", AREA, Grid.for_bbox(AREA.bbox).bounds, tmp_path,
                          "series_test", "test", backend=FakeBackend(scenes),
-                         cache_dir=tmp_path / "clips")
+                         cache_dir=tmp_path / "clips", reference=[
+                             RefReading(date(2026, 3, 1), 1.0, "hm3", "volume"),  # too early
+                             RefReading(date(2026, 4, 28), 10.0, "hm3", "volume"),
+                             RefReading(date(2026, 5, 19), 12.5, "hm3", "volume")],
+                         reference_label="Stored volume (hm³)")
     html = page.read_text(encoding="utf-8")
+    ref = _json.loads(html.split("const REF = ")[1].split(", REF_LABEL =")[0])
+    assert ref == [{"date": "2026-04-28", "value": 10.0}, {"date": "2026-05-19", "value": 12.5}]
+    assert _json.dumps("Stored volume (hm\u00b3)") in html and "Water area (km²)" in html
     data = _json.loads(html.split("const DATA = ")[1].split(", AOI =")[0])
     assert [d["date"] for d in data] == ["2026-05-02", "2026-05-12", "2026-05-22"]
     assert data[2]["filled"] > data[0]["filled"]

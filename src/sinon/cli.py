@@ -908,7 +908,7 @@ def validate(
     imported Spanish reservoir); --reference forces one; --reservoir looks a name up in the
     reference source (MITECO when none is given)."""
     from sinon.analysis.series import build_series
-    from sinon.analysis.validate import match, plot_validation, score
+    from sinon.analysis.validate import match, plot_validation, reference_label, score
     from sinon.aoi import AOI
     from sinon.data.backends import SENTINEL_2_L2A
     from sinon.geocode import geocode
@@ -1021,7 +1021,8 @@ def validate(
         typer.echo("Timeline: downloading a small photo of each kept pass...")
         page = make_timeline(points, "water", aoi, Grid.snapped(aoi.bbox).bounds, out_dir,
                              stem, f"SinoN — {name} — water", backend=be,
-                             cache_dir=cache_dir / "clips", workers=min(max(workers, 1), 8))
+                             cache_dir=cache_dir / "clips", workers=min(max(workers, 1), 8),
+                             reference=readings, reference_label=reference_label(readings))
     typer.echo(f"Chart : {png or '-'}\nJSON  : {out_dir / (stem + '.json')}\n"
                f"Map   : {page or '-'}")
     # Open the HTML page in the browser: on Windows a PNG goes to the Photos app instead.
@@ -1061,10 +1062,11 @@ def _benchmark_site(lake, cache_dir: Path):
 
 @app.command()
 def benchmark(
-    start: datetime = typer.Option(datetime(2024, 1, 1), formats=["%Y-%m-%d"],
-                                   help="YYYY-MM-DD"),
+    start: datetime = typer.Option(
+        datetime(2017, 1, 1), formats=["%Y-%m-%d"],
+        help="Campaign start, YYYY-MM-DD; each lake keeps the part its reference covers"),
     end: datetime = typer.Option(datetime(2025, 12, 31), formats=["%Y-%m-%d"],
-                                 help="YYYY-MM-DD"),
+                                 help="Campaign end, YYYY-MM-DD"),
     lakes_file: Path = typer.Option(Path("data/benchmark/reservoirs.yaml"), "--lakes",
                                     help="Benchmark list"),
     only: list[str] = typer.Option([], help="Run only these lake ids (repeat)"),
@@ -1114,12 +1116,20 @@ def benchmark(
         else:
             source, ref = get_source(lake.reference_source, cache_dir), lake.reference_ref
         readings = source.series(ref)
+        period = bm.overlap(start.date(), end.date(), readings)
+        if period is None:
+            span = (f"{readings[0].day} → {readings[-1].day}" if readings else "no readings")
+            return bm.Result(lake.id, bm.INSUFFICIENT, key, cause=f"reference {source.id}:{ref} "
+                             f"covers {span}, outside the campaign {start:%Y-%m-%d} → "
+                             f"{end:%Y-%m-%d}", algorithm_version=__version__)
+        lo, hi = period
+        readings = [r for r in readings if lo <= r.day <= hi]
         aoi = st.to_aoi()
         res = auto_resolution(aoi.bbox)
         typer.echo(f"  {st.slug}: {aoi.area_km2:.1f} km² ({st.outline_source}), {res:g} m, "
-                   f"reference {source.id}:{ref} ({len(readings)} readings)")
+                   f"{lo} → {hi}, reference {source.id}:{ref} ({len(readings)} readings)")
         points, rejected, truncated = build_series(
-            be, aoi, start.date(), end.date(), ["water"], cache_dir / "clips",
+            be, aoi, lo, hi, ["water"], cache_dir / "clips",
             min_valid=min_clear, max_scenes=max_scenes, workers=min(max(workers, 1), 8),
             resolution_m=res, max_extent=_max_extent(st)[0])
         _check_edge(points, "water", st)
@@ -1146,7 +1156,8 @@ def benchmark(
             resolution_m=res, outline=st.outline_source, passes_kept=len(points),
             passes_rejected=len(rejected), reference=f"{source.id}: {ref} ({nature})",
             cause=cause.strip(), algorithm_version=__version__,
-            extra={"site": st.slug, "outline_km2": round(aoi.area_km2, 2)})
+            extra={"site": st.slug, "outline_km2": round(aoi.area_km2, 2),
+                   "period": [lo.isoformat(), hi.isoformat()]})
 
     bm.run(lakes, validate_one, store, key, set(SOURCES), rerun=rerun, echo=typer.echo)
     everything = store.all()

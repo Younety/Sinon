@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 from sinon.aoi import AOI
@@ -53,10 +54,13 @@ def _photos(points, backend, aoi, cache_dir, workers) -> dict:
 
 def make_timeline(points, mask: str, aoi: AOI, bounds: tuple[float, float, float, float],
                   out_dir: Path, stem: str, title: str, *, backend=None,
-                  cache_dir: Path | None = None, workers: int = 4) -> Path:
+                  cache_dir: Path | None = None, workers: int = 4,
+                  reference: list | None = None, reference_label: str = "Reference") -> Path:
     """Write <out_dir>/<stem>_timeline.html and its frames in <out_dir>/<stem>_frames/.
     `points` are SeriesPoint objects carrying the path of their mask image in `frames`.
-    With a `backend` and a `cache_dir`, the photo of each pass is added."""
+    With a `backend` and a `cache_dir`, the photo of each pass is added. `reference`
+    (readings with .day and .value, e.g. official volumes) is drawn on the chart against a
+    second axis, labelled `reference_label`."""
     frames_dir = out_dir / f"{stem}_frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     photos = _photos(points, backend, aoi, cache_dir, workers) if backend and cache_dir else {}
@@ -82,12 +86,17 @@ def make_timeline(points, mask: str, aoi: AOI, bounds: tuple[float, float, float
         })
     if not rows:
         raise ValueError("no mask image to show")
+    lo, hi = min(points, key=lambda p: p.day).day, max(points, key=lambda p: p.day).day
+    ref_rows = [{"date": r.day.isoformat(), "value": float(r.value)} for r in reference or []
+                if lo - timedelta(days=7) <= r.day <= hi + timedelta(days=7)]
     w, s, e, n = bounds
     page = (_TEMPLATE
             .replace("__TITLE__", title)
             .replace("__LEAFLET__", LEAFLET)
             .replace("__TILES__", ESRI_IMAGERY)
             .replace("__DATA__", json.dumps(rows))
+            .replace("__REF__", json.dumps(ref_rows))
+            .replace("__REFLABEL__", json.dumps(reference_label))
             .replace("__AOI__", json.dumps(aoi.geometry))
             .replace("__BOUNDS__", json.dumps([[s, w], [n, e]]))
             .replace("__MASK__", mask)
@@ -114,8 +123,11 @@ _TEMPLATE = """<!DOCTYPE html>
   #controls { padding: 8px 14px; display: flex; gap: 12px; align-items: center; }
   #slider { flex: 1; }
   button { font: inherit; padding: 4px 12px; cursor: pointer; }
-  #chart { height: 120px; padding: 0 14px 6px; }
-  #chart svg { width: 100%; height: 100%; }
+  #chart { height: 190px; padding: 0 6px 4px; }
+  #chart svg { width: 100%; height: 100%; display: block; }
+  #chart text { font: 11px system-ui, sans-serif; fill: #555; }
+  #chart .grid { stroke: #e6e6e6; }
+  #chart .axis { stroke: #999; }
   .flag { color: #c0392b; }
   footer { font-size: 11px; color: #777; padding: 0 14px 6px; }
 </style></head><body>
@@ -135,6 +147,7 @@ Arrow keys step through the dates. Contains modified Copernicus Sentinel data.
 Imagery basemap: Esri, Maxar, Earthstar Geographics.</footer>
 <script>
 const DATA = __DATA__, AOI = __AOI__, BOUNDS = __BOUNDS__;
+const REF = __REF__, REF_LABEL = __REFLABEL__;
 // One copy of the world: no repeated continents, no panning past the poles or date line.
 const map = L.map("map", { minZoom: 2, worldCopyJump: false,
   maxBounds: [[-90, -180], [90, 180]], maxBoundsViscosity: 1.0 });
@@ -164,22 +177,81 @@ showMask.addEventListener("change", layers);
 const slider = document.getElementById("slider"), readout = document.getElementById("readout");
 slider.max = DATA.length - 1;
 
-// Small line chart of the series with a cursor on the current date.
-const W = 1000, H = 100, pad = 6;
+// Chart: water area (left axis, km²) and the reference, e.g. official volume (right axis),
+// against the date (bottom axis); a dashed cursor marks the date shown on the map.
+// Drawn in real pixels (not stretched) so the labels stay readable; redrawn on resize.
 const t = DATA.map(d => Date.parse(d.date)), v = DATA.map(d => d.filled);
-const t0 = Math.min(...t), t1 = Math.max(...t), v0 = Math.min(...v), v1 = Math.max(...v);
-const x = i => pad + (W - 2 * pad) * (t1 > t0 ? (t[i] - t0) / (t1 - t0) : 0.5);
-const y = i => H - pad - (H - 2 * pad) * (v1 > v0 ? (v[i] - v0) / (v1 - v0) : 0.5);
-const path = DATA.map((d, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(i).toFixed(1)).join("");
-const dots = DATA.map((d, i) => `<circle cx="${x(i)}" cy="${y(i)}" r="3" data-i="${i}"
-  fill="${d.outlier ? "#c0392b" : "#1f77b4"}" style="cursor:pointer"/>`).join("");
-document.getElementById("chart").innerHTML =
-  `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-   <path d="${path}" fill="none" stroke="#1f77b4" stroke-width="1.5"/>${dots}
-   <line id="cursor" y1="0" y2="${H}" stroke="#333" stroke-dasharray="3 3"/></svg>`;
-document.querySelectorAll("#chart circle").forEach(c =>
-  c.addEventListener("click", () => show(+c.dataset.i)));
-const cursor = document.getElementById("cursor");
+const rt = REF.map(r => Date.parse(r.date)), rv = REF.map(r => r.value);
+const t0 = Math.min(...t, ...rt), t1 = Math.max(...t, ...rt);
+function niceTicks(lo, hi, n) {
+  if (!(hi > lo)) { lo -= 1; hi += 1; }
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step, out = [];
+  for (let k = a; k <= b + step / 2; k += step) out.push(+k.toFixed(10));
+  return out;
+}
+const fmt = x => Math.abs(x) >= 100 ? x.toFixed(0) : Math.abs(x) >= 10 ? x.toFixed(1) : x.toFixed(2);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+let x = () => 0;
+function drawChart() {
+  const box = document.getElementById("chart");
+  const W = box.clientWidth - 12, H = box.clientHeight - 4;
+  const L = 58, R = REF.length ? 64 : 14, T = 10, B = 24;
+  const yt = niceTicks(Math.min(...v), Math.max(...v), 4);
+  const ya = yt[0], yb = yt[yt.length - 1];
+  x = i => L + (W - L - R) * (t1 > t0 ? (t[i] - t0) / (t1 - t0) : 0.5);
+  const xt = tt => L + (W - L - R) * (t1 > t0 ? (tt - t0) / (t1 - t0) : 0.5);
+  const y = val => H - B - (H - T - B) * (val - ya) / (yb - ya);
+  let svg = "";
+  yt.forEach(k => svg += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(k)}" y2="${y(k)}"/>
+    <text x="${L - 6}" y="${y(k) + 4}" text-anchor="end">${fmt(k)}</text>`);
+  svg += `<text transform="translate(12,${(H - B + T) / 2}) rotate(-90)" text-anchor="middle"
+    style="fill:#1f77b4">Water area (km²)</text>`;
+  // Date axis: one tick per month, or every 2, 3, 6 months when the period is long.
+  const months = (t1 - t0) / (30.44 * 864e5), every = [1, 2, 3, 6, 12].find(m => months / m <= 12) || 12;
+  const d0 = new Date(t0);
+  for (let d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1)); +d <= t1;
+       d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + every, 1))) {
+    if (d.getUTCMonth() % every) continue;
+    const xx = xt(+d), m = d.getUTCMonth();
+    svg += `<line class="${m === 0 ? "axis" : "grid"}" x1="${xx}" x2="${xx}" y1="${T}" y2="${H - B}"/>
+      <text x="${xx}" y="${H - B + 15}" text-anchor="middle">${MONTHS[m]}${m === 0 || every >= 6 ? " " + d.getUTCFullYear() : ""}</text>`;
+  }
+  svg += `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+    <line class="axis" x1="${L}" x2="${L}" y1="${T}" y2="${H - B}"/>`;
+  if (REF.length) {
+    const rtk = niceTicks(Math.min(...rv), Math.max(...rv), 4), ra = rtk[0], rb = rtk[rtk.length - 1];
+    const ry = val => H - B - (H - T - B) * (val - ra) / (rb - ra);
+    rtk.forEach(k => svg += `<text x="${W - R + 6}" y="${ry(k) + 4}">${fmt(k)}</text>`);
+    svg += `<line class="axis" x1="${W - R}" x2="${W - R}" y1="${T}" y2="${H - B}"/>
+      <text transform="translate(${W - 8},${(H - B + T) / 2}) rotate(90)" text-anchor="middle"
+      style="fill:#444">${REF_LABEL}</text>
+      <path d="${REF.map((r, i) => (i ? "L" : "M") + xt(rt[i]).toFixed(1) + "," + ry(r.value).toFixed(1)).join("")}"
+      fill="none" stroke="#777" stroke-width="1.3"/>`;
+  }
+  svg += `<path d="${DATA.map((d, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(v[i]).toFixed(1)).join("")}"
+    fill="none" stroke="#1f77b4" stroke-width="1.6"/>`;
+  svg += DATA.map((d, i) => `<circle cx="${x(i)}" cy="${y(v[i])}" r="3.2" data-i="${i}"
+    fill="${d.outlier ? "#c0392b" : "#1f77b4"}" style="cursor:pointer"><title>${d.date}: ${d.filled.toFixed(2)} km²</title></circle>`).join("");
+  svg += `<line id="cursor" y1="${T}" y2="${H - B}" stroke="#333" stroke-dasharray="3 3"/>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>`;
+  box.querySelectorAll("circle").forEach(c => c.addEventListener("click", () => show(+c.dataset.i)));
+  if (typeof slider !== "undefined" && slider.value !== "") moveCursor(+slider.value);
+}
+function moveCursor(i) {
+  const c = document.getElementById("cursor");
+  if (c) { c.setAttribute("x1", x(i)); c.setAttribute("x2", x(i)); }
+}
+// Reference value on (or nearest to) a date, for the readout.
+function refAt(tt) {
+  if (!REF.length) return null;
+  let best = 0;
+  rt.forEach((r, k) => { if (Math.abs(r - tt) < Math.abs(rt[best] - tt)) best = k; });
+  return Math.abs(rt[best] - tt) <= 7 * 864e5 ? REF[best] : null;
+}
+drawChart();
+window.addEventListener("resize", drawChart);
 
 function show(i) {
   i = Math.max(0, Math.min(DATA.length - 1, i));
@@ -187,8 +259,10 @@ function show(i) {
   slider.value = i;
   overlay.setUrl(d.frame);
   photo.setUrl(d.photo || BLANK);
-  cursor.setAttribute("x1", x(i)); cursor.setAttribute("x2", x(i));
+  moveCursor(i);
+  const r = refAt(Date.parse(d.date));
   readout.innerHTML = `<b>${d.date}</b> &nbsp; <b>${d.filled.toFixed(2)} km²</b>
+    ${r ? `&nbsp; ${REF_LABEL}: <b>${fmt(r.value)}</b> (${r.date})` : ""}
     &nbsp; observed ${d.observed.toFixed(2)} km², ${(100 * d.visible).toFixed(0)} % visible
     ${d.outlier ? '&nbsp; <span class="flag">flagged as outlier</span>' : ""}
     &nbsp; (${i + 1}/${DATA.length})`;

@@ -83,6 +83,7 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 | `analysis/validate.py` | Pair passes with official readings (≤ 4 days), Spearman/Pearson, plot |
 | `reference/base.py` | `ReferenceSource` interface (`update`, `find_sites`, `series` → `RefReading` day/value/unit/nature), `OutsideCoverage` |
 | `reference/registry.py` | `SOURCES`, `get_source`, `source_for_site` (source picked from the site's links) |
+| `reference/resopsus.py` | US reservoirs (ResOpsUS, CC BY 4.0, to 2020): one Zenodo download, rows from 2015 kept in `cache/reference/resopsus.csv.gz`; storage (hm³) or else elevation (m); ref = GRanD DAM_ID |
 | `reference/miteco.py` | Spanish reservoirs, weekly volumes, auto-download (weekly, ETag); `MitecoSource` |
 | `benchmark.py` | Worldwide benchmark: `load_lakes` (data/benchmark/reservoirs.yaml), `RunStore` (outputs/benchmark/<run>/<lake>.json, resumable by settings key), `run`, `summary`, `write_report` → docs/BENCHMARK.md; CLI `sinon benchmark` does the validation |
 | `report/maps.py`, `report/timeline.py` | Folium maps, timeline page (photo + mask, slider), home button, single world |
@@ -200,6 +201,14 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
      identical to `validate`; Irabia (0.4-0.66 km², 10 m) ρ 0.831, r 0.783, n 53, gap 3.2 %
      (MITECO gives whole hm³ for it, so many ties; 110 of 174 passes rejected, snow/cloud).
      27 lakes pending. A method change = a new `--run`, then `--compare-to` the old one.
+  Author's follow-up list (2026-12-03), in order: (a) done: each lake's period = campaign
+  (default 2017-01-01 → 2025-12-31) ∩ dates its reference covers (`benchmark.overlap`);
+  (b) done: ResOpsUS adapter; Mead 610, Powell 597, Oroville 148, Elephant Butte 657
+  ("Dike" in GRanD) + three small lakes with storage to 0.01 hm³: Rifle Gap 507, Hyrum 431,
+  Cottage Grove 99 (33 lakes, 4 small); (c) Hydroweb adapter (key in `.env`; read the
+  platform terms, snapshot plan above); (d) RM bulletins adapter 2017-2022 (PDF tables;
+  file names vary, no listing page); (e) more small lakes with a precise reference;
+  (f) rerun the benchmark. Timeline chart now has date, area and reference axes.
   4. Worldwide site inventory: evaluate GeoDAR v1.1 and GRanD → `sites import
      reservoirs-world` (idempotent (source, id) pairs); OSM per country as a complement.
   5. Robustness tests (synthetic, offline): non-Latin names (slugify), southern hemisphere
