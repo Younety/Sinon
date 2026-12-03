@@ -17,6 +17,11 @@ against official data. The long-term goal is an AI agent that answers a plain-la
 question with a reproducible report, then indicators useful to finance (oil storage,
 industrial activity) and many other fields. Repo: github.com/Younety/sinon (public).
 
+**Precision target (author, 2026-12-03): the trend, not the exact volume.** The aim is to
+know whether a region is going to be affected (reservoirs filling or emptying, macro), not
+the volume of one lake to the litre. Prefer robust, comparable trends over many sites to
+fine-tuning one site's absolute area.
+
 ## 2. Personal instructions
 
 The author's working preferences and personal context live in `CLAUDE.local.md`
@@ -158,9 +163,15 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   angles, self + cast shadows) is drafted on local branch `terrain-shadows`, not wired in:
   only worth it in mountains, with validation data there. Ask the author before resuming.
   **Next steps, in order:**
-  1. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
-     without re-importing; then oil terminals (OSM + Global Energy Monitor).
-  2. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
+  Exported `data/sites/reservoirs_es.geojson` (2026-12-03, 359 sites, `--simplify 10`,
+  4 MB, ODbL; see data/sites/README.md). Stale site `la-brena-es` deleted; the 17 sites
+  whose MITECO series stopped (2006-2017) are kept (real lakes, still measurable).
+  **Next steps** (wait for the author's instructions before starting):
+  1. Six outlines far too small for their capacity (likely same-named ponds): fresneda-es,
+     los-molinos-es, santa-eulalia-es, somiedo-lagos-es, torrejon-tajo-tietar-es (0.0002 km²
+     for 188 hm³), vellon-el-pedrezuela-es. Fix via the manual CSV.
+  2. Oil terminals (OSM + Global Energy Monitor).
+  3. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
 - **Reservoir matching** (2026-12-03): manual list `src/sinon/db/miteco_osm_es.csv` first
   (hand-checked by place and basin), then exact keys, then `loose_key` for a single unused
   lake; one OSM lake never goes to two names (latest series wins; homonyms both reported =
@@ -171,8 +182,7 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   "Carpio, El" (Guadalquivir, not Castrejón-El Carpio on the Tajo), Cañón/Puente de
   Santolea (two names, one OSM lake, unknown which). A targeted Overpass query for the big
   ones timed out (case-insensitive regex over Spain is too heavy): if resumed, query exact
-  names. Stale site `la-brena-es` (old dam, no OSM source, copy of Breña II's outline)
-  left in the author's DB pending his decision.
+  names.
 - Known oddity: a one-off rasterio `NotGeoreferencedWarning`. Located (2026-12-03): raised in
   `rasterio.features.geometry_mask` (`fetch._inside`, via `aoi_cloud_free_fraction`) in a
   worker thread; reproduced by `test_timeline_page_lists_every_kept_pass`, not when called

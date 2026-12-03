@@ -328,6 +328,27 @@ def test_extensions_keep_the_imported_outline_as_base(tmp_path):
         assert db.get(sid).base_aoi().shape.bounds[0] == 2
 
 
+def test_export_is_compact_rounded_and_can_be_simplified(tmp_path):
+    import math
+
+    # A circle with 2000 vertices, 1 km radius: simplified at 10 m it keeps a few dozen.
+    ring_pts = [(1 + 0.009 * math.cos(t), 40 + 0.009 * math.sin(t))
+                for t in (2 * math.pi * i / 2000 for i in range(2000))]
+    circle = {"type": "Polygon", "coordinates": [[*ring_pts, ring_pts[0]]]}
+    with SiteDB() as db:
+        db.upsert_site(Site("Round", "lake", circle, "osm"), source="osm", source_ref="way/1")
+        full, light = tmp_path / "full.geojson", tmp_path / "light.geojson"
+        db.export_geojson(full)
+        db.export_geojson(light, simplify_m=10)
+    text = full.read_text(encoding="utf-8")
+    assert "\n" not in text  # compact
+    x = json.loads(text)["features"][0]["geometry"]["coordinates"][0][1][0]
+    assert x == round(x, 6)
+    n_light = len(json.loads(light.read_text(encoding="utf-8"))["features"][0]["geometry"]
+                  ["coordinates"][0])
+    assert 10 < n_light < 200
+
+
 def test_reimport_keeps_an_extended_outline_unless_the_import_changed(tmp_path):
     with SiteDB() as db:
         lake = Site("Lake", "lake", square(1, 40), "osm", attributes={"capacity": 5})

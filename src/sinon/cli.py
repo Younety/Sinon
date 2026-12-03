@@ -184,12 +184,14 @@ def sites_export(
     out: Path = typer.Argument(..., help="GeoJSON file to write"),
     kind: str = typer.Option(None),
     country: str = typer.Option(None),
+    simplify: float = typer.Option(
+        0.0, help="Simplify outlines to this tolerance in metres (smaller file; 0 = as stored)"),
 ) -> None:
     """Write sites (outline, attributes, sources) to a GeoJSON file."""
     from sinon.db import SiteDB
 
     with SiteDB() as db:
-        n = db.export_geojson(out, kind=kind, country=country)
+        n = db.export_geojson(out, kind=kind, country=country, simplify_m=simplify)
     typer.echo(f"{n} site(s) written to {out}. Sites from OpenStreetMap: ODbL, "
                "© OpenStreetMap contributors.")
 

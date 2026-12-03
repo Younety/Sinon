@@ -61,6 +61,9 @@
   replaced by a higher one leaves the lake to the name still reported.
 - Fixed: re-importing reservoirs reset outlines extended since (JRC maximum extent, record
   level) to the OpenStreetMap outline; they are now kept unless that outline changed.
+- `sinon sites export` writes compact GeoJSON with coordinates rounded to 6 decimals, and
+  `--simplify METRES`. Example export: `data/sites/reservoirs_es.geojson` (359 reservoirs,
+  10 m simplification, ODbL).
 - Validation reports a third score, the gap to the monotone curve (mean distance between
   each point and the isotonic fit of area on volume, km² and %): Spearman rewards a wrong
   drift on a volume plateau. Validation: Buendía n = 84, ρ 0.994, r 0.992, gap 0.13 km²;

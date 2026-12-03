@@ -380,12 +380,25 @@ class SiteDB:
 
     # --- exchange --------------------------------------------------------------------
 
-    def export_geojson(self, path: Path, **filters) -> int:
+    def export_geojson(self, path: Path, *, simplify_m: float = 0.0, **filters) -> int:
+        """Compact GeoJSON, coordinates rounded to 6 decimals (~0.1 m). `simplify_m` > 0
+        simplifies outlines to that tolerance in metres (Douglas-Peucker, topology kept):
+        a file to share or commit, not the reference geometry (re-import for that)."""
+        from shapely import set_precision
+        from shapely.geometry import mapping, shape
+
         sites = self.search(limit=10**9, **filters)
+        features = []
+        for s in sites:
+            feat = s.to_feature()
+            geom = shape(feat["geometry"])
+            if simplify_m > 0:
+                geom = geom.simplify(simplify_m / 111_320, preserve_topology=True)
+            feat["geometry"] = mapping(set_precision(geom, 1e-6))
+            features.append(feat)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"type": "FeatureCollection",
-                                    "features": [s.to_feature() for s in sites]},
-                                   ensure_ascii=False, indent=1), encoding="utf-8")
+        path.write_text(json.dumps({"type": "FeatureCollection", "features": features},
+                                   ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         return len(sites)
 
     def import_geojson(self, path: Path, *, default_kind: str | None = None,
