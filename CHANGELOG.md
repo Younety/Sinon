@@ -11,6 +11,10 @@
   Overpass request for Spain, cached 30 days), split OSM polygons merged into one outline.
 - `sinon sites list|show|add|outline|verify|export|import FILE`; `--site` on `fetch`,
   `compare`, `series` and `validate`; series and validations of a site are saved with it.
+- Reservoir import matches more names: Catalan, Galician, Basque and Aragonese names
+  (pantà, encoro, urtegia, ibón...), `name:es` and alternative names in OSM, and MITECO's
+  compound names ("Agrio (Aznalcollar)", "Alsa - Mediajo", "Nª Sª de...").
+- Maps show a single copy of the world (no repeated continents, no panning past the edges).
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.
 - Docs: related work (Global Water Watch), scenario ideas (`docs/IDEAS.md`).

@@ -18,6 +18,10 @@ BASEMAPS = (
 )
 
 
+# A single copy of the world: no repeated continents when zooming out, no panning past the
+# poles or the date line.
+ONE_WORLD = {"max_bounds": True, "world_copy_jump": False}
+
 # A "back to the area" button under the zoom buttons, for when one gets lost on the world
 # map. Plain Leaflet, shared by the folium maps and the timeline page.
 HOME_BUTTON_JS = """
@@ -36,6 +40,9 @@ HOME_BUTTON_JS = """
     }
   });
   new Home().addTo(map);
+  // Never zoom out past one copy of the world, and stop firmly at its edges.
+  map.setMinZoom(2);
+  map.options.maxBoundsViscosity = 1.0;
 })(__MAP__, __BOUNDS__);
 """
 
@@ -90,9 +97,10 @@ def make_map(
     aoi = area if isinstance(area, AOI) else AOI.from_bbox(area)
     b = aoi.bbox
     m = folium.Map(location=((b.south + b.north) / 2, (b.west + b.east) / 2), tiles=None,
-                   control_scale=True)
+                   control_scale=True, **ONE_WORLD)
     for i, (provider, label) in enumerate(BASEMAPS):
-        folium.TileLayer(tiles=xyz.query_name(provider), name=label, show=(i == 0)).add_to(m)
+        folium.TileLayer(tiles=xyz.query_name(provider), name=label, show=(i == 0),
+                         no_wrap=True).add_to(m)
 
     for ov in overlays or []:
         # Embedded as base64 so the HTML file is self-contained and can be shared alone.
@@ -158,9 +166,10 @@ def make_compare_map(
     aoi = area if isinstance(area, AOI) else AOI.from_bbox(area)
     b = aoi.bbox
     m = DualMap(location=((b.south + b.north) / 2, (b.west + b.east) / 2), tiles=None,
-                control_scale=True)
+                control_scale=True, **ONE_WORLD)
     for i, (provider, label) in enumerate(BASEMAPS):
-        folium.TileLayer(tiles=xyz.query_name(provider), name=label, show=(i == 0)).add_to(m)
+        folium.TileLayer(tiles=xyz.query_name(provider), name=label, show=(i == 0),
+                         no_wrap=True).add_to(m)
 
     def add(ov: Overlay, target) -> None:
         encoded = base64.b64encode(ov.png.read_bytes()).decode()

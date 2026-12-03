@@ -8,7 +8,14 @@ import pytest
 pytest.importorskip("shapely")
 
 from sinon.db import Observation, Site, SiteDB, default_path, slugify
-from sinon.db.importers import display_name, import_spain_reservoirs, match_key, osm_polygons
+from sinon.db.importers import (
+    display_name,
+    import_spain_reservoirs,
+    match_key,
+    miteco_keys,
+    osm_keys,
+    osm_polygons,
+)
 
 
 def square(w, s, size=0.1):
@@ -92,6 +99,14 @@ def test_reservoir_names_match_between_miteco_and_osm():
     assert match_key("Buendía") == match_key("Embalse de Buendia") == "buendia"
     assert match_key("Breña II, La") == match_key("Embalse de la Breña II")
     assert display_name("Breña II, La") == "La Breña II"
+    assert miteco_keys("Agrio (Aznalcollar)")[:2] == ["agrio", "aznalcollar"]
+    assert miteco_keys("Loteta (La)") == ["loteta", "loteta la"]
+    assert "nuestra senora de agavanzal" in miteco_keys("Agavanzal, Nª Sª de")
+    assert "nuestra senora de" not in miteco_keys("Agavanzal, Nª Sª de")
+    assert "mediajo" in miteco_keys("Alsa - Mediajo")
+    assert osm_keys({"name": "Ullibarri-Gamboako urtegia",
+                     "name:es": "Embalse de Ullíbarri-Gamboa"}) == ["ullibarri gamboa"]
+    assert match_key("Pantà de Sau") == match_key("Encoro de Sau") == "sau"
     assert slugify("La Breña II") == "la-brena-ii"
 
 

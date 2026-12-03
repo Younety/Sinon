@@ -135,8 +135,11 @@ Arrow keys step through the dates. Contains modified Copernicus Sentinel data.
 Imagery basemap: Esri, Maxar, Earthstar Geographics.</footer>
 <script>
 const DATA = __DATA__, AOI = __AOI__, BOUNDS = __BOUNDS__;
-const map = L.map("map");
-L.tileLayer("__TILES__", { maxZoom: 18, attribution: "Esri, Maxar, Earthstar Geographics" })
+// One copy of the world: no repeated continents, no panning past the poles or date line.
+const map = L.map("map", { minZoom: 2, worldCopyJump: false,
+  maxBounds: [[-90, -180], [90, 180]], maxBoundsViscosity: 1.0 });
+L.tileLayer("__TILES__", { maxZoom: 18, noWrap: true,
+  attribution: "Esri, Maxar, Earthstar Geographics" })
   .addTo(map);
 L.geoJSON(AOI, { style: { color: "#ffd400", weight: 2, fill: false } }).addTo(map);
 map.fitBounds(BOUNDS);

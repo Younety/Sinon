@@ -27,23 +27,34 @@ MITECO_URL = ("https://www.miteco.gob.es/es/agua/temas/evaluacion-de-los-recurso
 
 # Named reservoirs in Spain. "out geom" returns the coordinates of every way, so the
 # outlines can be rebuilt without further requests.
-SPAIN_RESERVOIRS_QUERY = """[out:json][timeout:300];
-area["ISO3166-1"="ES"][admin_level=2]->.es;
-(
-  way["natural"="water"]["water"="reservoir"]["name"~"^(embalse|pantano)",i](area.es);
-  relation["natural"="water"]["water"="reservoir"]["name"~"^(embalse|pantano)",i](area.es);
-  way["landuse"="reservoir"]["name"~"^(embalse|pantano)",i](area.es);
-  relation["landuse"="reservoir"]["name"~"^(embalse|pantano)",i](area.es);
-);
-out body geom;"""
+# Words that start (or, in Basque, end) the name of a reservoir or lake in the languages of
+# Spain: Spanish, Catalan, Galician, Basque, Aragonese. Searched in `name` and `name:es`.
+_NAME_RE = ("^(embalse|pantano|presa|lago|laguna|ibon|ibón|estany|pantà|panta|embassament|"
+            "encoro|lac|balsa)|urtegia$")
+_FILTERS = ('["natural"="water"]', '["landuse"="reservoir"]')
+SPAIN_RESERVOIRS_QUERY = (
+    '[out:json][timeout:300];\narea["ISO3166-1"="ES"][admin_level=2]->.es;\n(\n'
+    + "".join(f'  {t}{f}["{tag}"~"{_NAME_RE}",i](area.es);\n'
+              for f in _FILTERS for tag in ("name", "name:es") for t in ("way", "relation"))
+    + ");\nout body geom;")
 
-_PREFIX = re.compile(r"^(embalse|pantano|presa)( de| del)?\s+")
-_ARTICLE = re.compile(r"^(la|el|los|las|l')\s*")
+_PREFIX = re.compile(r"^(embalse|pantano|presa|lago|laguna|ibon|estany|panta|embassament|"
+                     r"encoro|lac|balsa)( de| del| d'| da| do)?\s+")
+_SUFFIX = re.compile(r"\s*(ko)?\s*urtegia$")
+_ARTICLE = re.compile(r"^(la|el|los|las|l'|lo|a|o|os|as)\s+")
+_ABBREV = {"nª sª": "nuestra señora", "ntra. sra.": "nuestra señora", "pto.": "puerto",
+           "sta.": "santa", "sto.": "santo", "s.": "san"}
 
 
 def _fold(text: str) -> str:
     t = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9' ]+", " ", t)).strip()
+
+
+def _clean(name: str) -> str:
+    t = _fold(name)
+    t = _SUFFIX.sub("", _PREFIX.sub("", t))
+    return _ARTICLE.sub("", t).strip()
 
 
 def match_key(name: str) -> str:
@@ -53,8 +64,57 @@ def match_key(name: str) -> str:
     if ", " in raw:  # MITECO writes the article last: "Breña II, La"
         base, article = raw.rsplit(", ", 1)
         raw = f"{article} {base}"
-    t = _PREFIX.sub("", _fold(raw))
-    return _ARTICLE.sub("", t).strip()
+    return _clean(raw)
+
+
+def miteco_keys(name: str) -> list[str]:
+    """Every plausible OSM spelling of a MITECO name, most likely first. MITECO packs
+    extra information in its names: 'Agrio (Aznalcollar)', 'Alsa - Mediajo',
+    'Loteta (La)', 'Bachimaña (Lago)', 'Agavanzal, Nª Sª de'."""
+    raw = name.strip()
+    low = raw.lower()
+    for abbr, full in _ABBREV.items():
+        if abbr in low:
+            i = low.index(abbr)
+            raw = raw[:i] + full + raw[i + len(abbr):]
+            low = raw.lower()
+    keys = []
+
+    def add(text: str) -> None:
+        k = match_key(text)
+        # Fragments like "nuestra senora de" would match unrelated lakes.
+        if k and k not in keys and not k.endswith(" de") and len(k) > 2:
+            keys.append(k)
+
+    m = re.match(r"^(.*?)\s*\(\s*(.*?)\s*\)\s*$", raw)
+    if m:
+        main, inner = m.group(1).rstrip(" -,"), m.group(2)
+        if _fold(inner) in ("la", "el", "los", "las"):
+            add(f"{inner} {main}")
+        elif _fold(inner) in ("lago", "lagos"):
+            add(main)
+        else:
+            add(main)
+            add(inner)
+            add(f"{main} {inner}")
+    if ", " in raw and raw.rstrip().endswith(" de"):  # "Agavanzal, Nuestra Señora de"
+        base, rest = raw.rsplit(", ", 1)
+        add(f"{rest} {base}")
+    add(raw)
+    for part in re.split(r"\s*-\s*|,", re.sub(r"\(.*?\)", "", raw)):
+        if len(_fold(part)) > 2:
+            add(part)
+    return keys
+
+
+def osm_keys(tags: dict) -> list[str]:
+    keys = []
+    for tag in ("name", "name:es", "alt_name", "official_name", "old_name", "short_name"):
+        for value in (tags.get(tag) or "").split(";"):
+            k = match_key(value) if value.strip() else ""
+            if k and k not in keys:
+                keys.append(k)
+    return keys
 
 
 def display_name(miteco_name: str) -> str:
@@ -71,6 +131,7 @@ class OsmWater:
     ref: str  # "way/123" or "relation/456"
     name: str
     geometry: object  # shapely Polygon/MultiPolygon
+    keys: tuple[str, ...] = ()
 
 
 def _ring(points: list[dict]) -> list[tuple[float, float]]:
@@ -114,7 +175,8 @@ def osm_polygons(payload: dict) -> list[OsmWater]:
             geom = geom.buffer(0)
         if geom.is_empty or geom.geom_type not in ("Polygon", "MultiPolygon"):
             continue
-        out.append(OsmWater(f"{el['type']}/{el['id']}", name, geom))
+        out.append(OsmWater(f"{el['type']}/{el['id']}", name, geom,
+                            tuple(osm_keys(el.get("tags") or {}))))
     return out
 
 
@@ -165,11 +227,12 @@ def import_spain_reservoirs(db: SiteDB, miteco_csv: Path, osm_payload: dict,
 
     by_key: dict[str, list[OsmWater]] = {}
     for w in osm_polygons(osm_payload):
-        by_key.setdefault(match_key(w.name), []).append(w)
+        for k in w.keys or (match_key(w.name),):
+            by_key.setdefault(k, []).append(w)
 
     done, unmatched = [], []
     for name, row in sorted(_miteco_rows(miteco_csv).items()):
-        parts = by_key.get(match_key(name))
+        parts = next((by_key[k] for k in miteco_keys(name) if k in by_key), None)
         if not parts:
             unmatched.append(name)
             continue
@@ -183,7 +246,8 @@ def import_spain_reservoirs(db: SiteDB, miteco_csv: Path, osm_payload: dict,
                     outline_source="osm", country="ES",
                     attributes={"capacity": capacity, "capacity_unit": "hm3",
                                 "basin": row.get("basin") or None, "miteco_name": name,
-                                "hydropower": row.get("hydro") == "1"})
+                                # Dropped in 0.3: MITECO's flag is not "has a power plant".
+                                "hydropower": None})
         site_id = db.upsert_site(site, source="miteco", source_ref=name, url=MITECO_URL,
                                  licence="Public data (MITECO), provisional")
         for w in kept:
