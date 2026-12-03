@@ -11,10 +11,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from sinon.reference.base import OutsideCoverage, ReferenceSource
+from sinon.reference.hydroweb import HydrowebSource
 from sinon.reference.miteco import MitecoSource
 from sinon.reference.resopsus import ResOpsUSSource
 
-SOURCES: dict[str, type[ReferenceSource]] = {s.id: s for s in (MitecoSource, ResOpsUSSource)}
+SOURCES: dict[str, type[ReferenceSource]] = {s.id: s for s in (MitecoSource, ResOpsUSSource, HydrowebSource)}
 
 
 def get_source(source_id: str, cache_dir: Path = Path("cache")) -> ReferenceSource:

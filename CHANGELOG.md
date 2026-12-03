@@ -64,6 +64,9 @@
 - `sinon sites export` writes compact GeoJSON with coordinates rounded to 6 decimals, and
   `--simplify METRES`. Example export: `data/sites/reservoirs_es.geojson` (359 reservoirs,
   10 m simplification, ODbL).
+- Hydroweb reference source (Theia/CNES): satellite-altimetry water level of about 400
+  large lakes worldwide, with a free account's API key (`SINON_HYDROWEB_API_KEY`); 18
+  benchmark lakes linked to it, seven lakes not in Hydroweb replaced by similar ones.
 - ResOpsUS reference source (679 US reservoirs, daily storage or elevation to 2020,
   CC BY 4.0): downloaded once from Zenodo, compact local table. Seven US lakes in the
   benchmark, three of them small (1-4 km²).
