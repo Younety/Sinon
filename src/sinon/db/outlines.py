@@ -68,7 +68,8 @@ def jrc_extent(box: BBox, backend=None):
         if key is None:
             continue
         try:
-            data = _read_on_grid(backend.sign(sc.assets[key], JRC_GSW), grid, categorical=True)
+            data = _read_on_grid(backend.sign(sc.assets[key], JRC_GSW), grid, categorical=True,
+                                 nodata=255)
         except ValueError:  # tile listed by the catalogue but not overlapping the grid
             continue
         water |= data[0] == 1  # 0 = never water, 255 = no data

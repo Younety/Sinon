@@ -221,3 +221,35 @@ def test_edge_contact_flags_a_lake_larger_than_its_outline():
     assert points[0].edge_contact["water"] == 0.0
     assert points[1].edge_contact["water"] > 0.9
     assert touching_edge(points, "water") == [points[1]]
+
+
+def test_jrc_extent_reads_the_extent_layer(tmp_path):
+    """The download path itself, with a fake catalogue serving a local file."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    from sinon.data.backends import JRC_GSW, SceneRef
+    from sinon.data.overpass import BBox
+    from sinon.db.outlines import jrc_extent
+
+    path = tmp_path / "extent.tif"
+    data = np.zeros((1, 200, 200), dtype="uint8")
+    data[0, 50:150, 50:150] = 1
+    data[0, :10, :] = 255  # no data
+    with rasterio.open(path, "w", driver="GTiff", width=200, height=200, count=1,
+                       dtype="uint8", crs="EPSG:4326",
+                       transform=from_bounds(-3.0, 40.0, -2.9, 40.1, 200, 200)) as dst:
+        dst.write(data)
+
+    class FakePC:
+        def search(self, collection, bbox, start, end, limit=10):
+            assert collection == JRC_GSW
+            return [SceneRef(id="jrc", collection=JRC_GSW, backend="pc", acquired_at=None,
+                             bbox=None, cloud_cover=None, assets={"extent": str(path)})]
+
+        def sign(self, href, collection):
+            return href
+
+    water, _grid = jrc_extent(BBox(-3.0, 40.0, -2.9, 40.1), FakePC())
+    assert 0.2 < water.mean() < 0.3  # the 100 x 100 block of a 200 x 200 tile

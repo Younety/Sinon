@@ -161,7 +161,10 @@ def pick_scene(scenes: list[SceneRef], area: AOI | BBox | None = None) -> SceneR
     return min(scenes, key=rank)
 
 
-def _read_on_grid(href: str, grid: Grid, *, categorical: bool = False):
+def _read_on_grid(href: str, grid: Grid, *, categorical: bool = False, nodata: int = 0):
+    """`nodata`: value meaning 'no data' in the output. Sentinel-2 uses 0; a layer where 0 is
+    a real value (e.g. JRC 'never water') must pass another one, or GDAL turns its zeros
+    into ones to keep them apart from no data."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
@@ -179,7 +182,7 @@ def _read_on_grid(href: str, grid: Grid, *, categorical: bool = False):
         opts = {"OVERVIEW_LEVEL": level} if level >= 0 else {}
         with rasterio.open(href, **opts) as src, WarpedVRT(
                 src, crs="EPSG:4326", transform=grid.transform, width=grid.width,
-                height=grid.height, resampling=resampling, nodata=0) as vrt:
+                height=grid.height, resampling=resampling, nodata=nodata) as vrt:
             return vrt.read()
 
 
