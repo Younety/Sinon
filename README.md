@@ -105,6 +105,14 @@ Every reference source (national bulletin, altimetry...) goes through one interf
 gives volume, level, fill ratio or area readings; `--reference` forces a source. A site no
 source covers gets a message saying so. Only MITECO (Spain) is available so far.
 
+Worldwide benchmark: `sinon benchmark` validates every lake of
+`data/benchmark/reservoirs.yaml` (30 lakes on six continents, both hemispheres, chosen for
+their difficulties: snow and ice, haze, turbid water, relief shadows, several tiles, very
+small and very large lakes, indented shores) and writes [docs/BENCHMARK.md](docs/BENCHMARK.md).
+A change to the water mask, gap filling or outlines is adopted only after comparison on it
+(`--compare-to` an earlier run). Today only the Spanish lakes can be scored; the others wait
+for their reference source (Hydroweb, ResOpsUS, French bulletins...).
+
 Compares the satellite water area of a Spanish reservoir with its official weekly stored volume
 (MITECO Boletín Hidrológico, every reservoir above 5 hm³). The official database is downloaded
 automatically. Output: an overlay chart, a scatter plot and three scores: Spearman (the main

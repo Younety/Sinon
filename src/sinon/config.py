@@ -10,6 +10,7 @@ class Settings(BaseSettings):
 
     cdse_client_id: str = ""
     cdse_client_secret: str = ""
+    hydroweb_api_key: str = ""  # hydroweb.next account > settings > API key
     db_path: str = ""  # empty: the user's data folder, see sinon.db.default_path
     llm_provider: str = "ollama"
     llm_api_key: str = ""

@@ -64,6 +64,10 @@
 - `sinon sites export` writes compact GeoJSON with coordinates rounded to 6 decimals, and
   `--simplify METRES`. Example export: `data/sites/reservoirs_es.geojson` (359 reservoirs,
   10 m simplification, ODbL).
+- `sinon benchmark`: validates every lake of `data/benchmark/reservoirs.yaml` (30 lakes,
+  six continents, both hemispheres, tagged by difficulty), resumable per run, `--compare-to`
+  an earlier run, writes `docs/BENCHMARK.md` (table, median and distribution of ρ, failures
+  with their cause, lakes waiting for a reference source).
 - Reference data behind a common interface (`sinon.reference.base.ReferenceSource`:
   `update`, `find_sites`, `series` with volume, level, fill-ratio or area readings) and a
   registry; MITECO is the first adapter, unchanged. `validate --site` picks the source

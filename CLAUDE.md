@@ -84,6 +84,7 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 | `reference/base.py` | `ReferenceSource` interface (`update`, `find_sites`, `series` → `RefReading` day/value/unit/nature), `OutsideCoverage` |
 | `reference/registry.py` | `SOURCES`, `get_source`, `source_for_site` (source picked from the site's links) |
 | `reference/miteco.py` | Spanish reservoirs, weekly volumes, auto-download (weekly, ETag); `MitecoSource` |
+| `benchmark.py` | Worldwide benchmark: `load_lakes` (data/benchmark/reservoirs.yaml), `RunStore` (outputs/benchmark/<run>/<lake>.json, resumable by settings key), `run`, `summary`, `write_report` → docs/BENCHMARK.md; CLI `sinon benchmark` does the validation |
 | `report/maps.py`, `report/timeline.py` | Folium maps, timeline page (photo + mask, slider), home button, single world |
 | `db/` | SQLite site database: `SiteDB`, `kinds.py` (20 kinds), `importers.py` (Spain reservoirs), `outlines.py` (JRC max extent) |
 | `agent/`, `modules/`, `api/` | Placeholders for later milestones |
@@ -178,12 +179,27 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   1. Done: common `ReferenceSource` interface, registry, MITECO adapter (behaviour and
      scores unchanged: Buendía ρ 0.994 by `--site` and by `--reservoir`), `validate --site`
      / `--reference`, `sinon reference sources`.
-  2. Sources: short report first (licence, sign-up, format, useful series 2017–now) on
+  2. Done (report given to the author 2026-12-03): Hydroweb = 399 operational lakes,
+     Etalab 2.0, CSV, account + API key (`SINON_HYDROWEB_API_KEY` in `.env`); plan: publish
+     an attributed monthly snapshot as a GitHub release asset so users need no account
+     (read the platform's terms first). ResOpsUS = CC BY 4.0, Zenodo zip, ends 2020 (check
+     the newer version). RM bulletins: tables with exact fill ratios 2015-2022 only
+     (2026 bulletins: 4-class map + text); listing page 404. EDF data.gouv.fr layer = class
+     Haut/Moyen/Bas/Inconnu, previous day only, big lakes "Inconnu": not usable.
+     Original brief: short report first (licence, sign-up, format, useful series 2017–now) on
      Hydroweb (Theia/CNES, worldwide altimetry), ResOpsUS (Zenodo, 679 US reservoirs to
      2020), France Rhône-Méditerranée monthly bulletins (fill ratio on the 1st, PDF, match
      ±4 days); later only: BoM, CWC, ANA, DWS, Shen et al. China.
-  3. `sinon benchmark` on `data/benchmark/reservoirs.yaml` (~30 lakes, all continents, both
-     hemispheres, varied difficulties), resumable, writes `docs/BENCHMARK.md`.
+  3. Done: `sinon benchmark` on `data/benchmark/reservoirs.yaml` (30 lakes, 6 continents,
+     21 N / 9 S; difficulty tags), resumable per run (`--run`, settings key = period +
+     version + options), `--compare-to` adds Δρ, writes `docs/BENCHMARK.md`. Lakes whose
+     source is not in SinoN are "pending" (no download). Only one "small" lake so far
+     (Irabia): add small ResOpsUS/Hydroweb ones when those sources exist. Non-Spanish lakes
+     become sites (source "benchmark") from OSM on first run.
+     First run (2024-2025, v0.2.0): Buendía ρ 0.994 (n 84), La Serena 0.869 (n 83), both
+     identical to `validate`; Irabia (0.4-0.66 km², 10 m) ρ 0.831, r 0.783, n 53, gap 3.2 %
+     (MITECO gives whole hm³ for it, so many ties; 110 of 174 passes rejected, snow/cloud).
+     27 lakes pending. A method change = a new `--run`, then `--compare-to` the old one.
   4. Worldwide site inventory: evaluate GeoDAR v1.1 and GRanD → `sites import
      reservoirs-world` (idempotent (source, id) pairs); OSM per country as a complement.
   5. Robustness tests (synthetic, offline): non-Latin names (slugify), southern hemisphere

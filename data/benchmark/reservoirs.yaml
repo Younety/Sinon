@@ -1,0 +1,325 @@
+# SinoN worldwide benchmark: lakes and reservoirs on every continent, both hemispheres,
+# chosen for their difficulties. Every change to the water mask, gap filling or outlines is
+# compared on this list before adoption (see CLAUDE.md, docs/BENCHMARK.md).
+#
+# Fields
+#   id           stable identifier, also the result file name
+#   name, country (ISO 3166-1 alpha-2), continent, hemisphere (N/S)
+#   site         slug in the site database, when the lake is already there (Spain)
+#   place        OpenStreetMap search used to create the site otherwise
+#   kind         reservoir | lake
+#   reference    source id (sinon reference sources) and the lake's id in it;
+#                ref: null = not looked up yet. A lake whose source is not available in
+#                SinoN yet is listed as "pending", nothing is downloaded for it.
+#   difficulties what makes it hard: snow-ice, haze, turbid, relief-shadows,
+#                multi-tile, small, huge, above-pixel-cap, indented-shore, drying,
+#                high-latitude, arid, seasonal-flooding, floating-vegetation
+#   note         why it is here (free text)
+
+lakes:
+  # --- Europe -----------------------------------------------------------------------------
+  - id: buendia-es
+    name: Buendía
+    country: ES
+    continent: Europe
+    hemisphere: N
+    site: buendia-es
+    kind: reservoir
+    reference: {source: miteco, ref: "Buendía"}
+    difficulties: [indented-shore, multi-tile]
+    note: 'Reference case since v0.2; long branched arms, wide range of levels.'
+  - id: la-serena-es
+    name: La Serena
+    country: ES
+    continent: Europe
+    hemisphere: N
+    site: la-serena-es
+    kind: reservoir
+    reference: {source: miteco, ref: "Serena, La"}
+    difficulties: [multi-tile, indented-shore, arid]
+    note: 'Spans three tiles; 2025 volume plateau (Spearman''s blind spot).'
+  - id: irabia-es
+    name: Irabia
+    country: ES
+    continent: Europe
+    hemisphere: N
+    site: irabia-es
+    kind: reservoir
+    reference: {source: miteco, ref: "Irabia"}
+    difficulties: [small, snow-ice, relief-shadows]
+    note: 'About 1 km² in the Pyrenees (Navarra); MITECO gives whole hm³ only (0-13).'
+  - id: serre-poncon-fr
+    name: Serre-Ponçon
+    country: FR
+    continent: Europe
+    hemisphere: N
+    place: Lac de Serre-Ponçon
+    kind: reservoir
+    reference: {source: rm-bulletin, ref: Serre-Ponçon}
+    difficulties: [snow-ice, relief-shadows, indented-shore]
+    note: 'Alpine; monthly fill ratio in the Rhône-Méditerranée bulletins (2015-2022 tables).'
+  - id: sainte-croix-fr
+    name: Sainte-Croix
+    country: FR
+    continent: Europe
+    hemisphere: N
+    place: Lac de Sainte-Croix
+    kind: reservoir
+    reference: {source: rm-bulletin, ref: Sainte-Croix}
+    difficulties: [relief-shadows]
+    note: 'Steep banks, small area change for a large volume change.'
+  - id: alqueva-pt
+    name: Alqueva
+    country: PT
+    continent: Europe
+    hemisphere: N
+    place: Albufeira de Alqueva
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [indented-shore, multi-tile, huge]
+    note: 'Largest reservoir in western Europe, very dendritic; also in SNIRH (Portugal).'
+  - id: rybinsk-ru
+    name: Rybinsk
+    country: RU
+    continent: Europe
+    hemisphere: N
+    place: Рыбинское водохранилище
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [snow-ice, huge, above-pixel-cap, high-latitude]
+    note: 'Frozen five months a year; non-Latin OSM name.'
+  - id: inari-fi
+    name: Inari
+    country: FI
+    continent: Europe
+    hemisphere: N
+    place: Inarijärvi
+    kind: lake
+    reference: {source: hydroweb, ref: null}
+    difficulties: [snow-ice, high-latitude, indented-shore]
+    note: 'Regulated lake at 69° N; polar night, long ice season, thousands of islands.'
+  # --- Africa -----------------------------------------------------------------------------
+  - id: kariba-zm
+    name: Kariba
+    country: ZM
+    continent: Africa
+    hemisphere: S
+    place: Lake Kariba
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [huge, above-pixel-cap, multi-tile, floating-vegetation]
+    note: 'Southern hemisphere, about 5 000 km², shared ZM/ZW.'
+  - id: nasser-eg
+    name: Nasser
+    country: EG
+    continent: Africa
+    hemisphere: N
+    place: Lake Nasser
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [huge, above-pixel-cap, arid, multi-tile]
+    note: 'Desert shores (bright sand next to water), large flooded khors.'
+  - id: volta-gh
+    name: Volta
+    country: GH
+    continent: Africa
+    hemisphere: N
+    place: Lake Volta
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [huge, above-pixel-cap, haze, turbid, multi-tile]
+    note: 'Harmattan dust and tropical cloud; one of the largest reservoirs by area.'
+  - id: theewaterskloof-za
+    name: Theewaterskloof
+    country: ZA
+    continent: Africa
+    hemisphere: S
+    place: Theewaterskloof Dam
+    kind: reservoir
+    reference: {source: dws, ref: null}
+    difficulties: [drying, relief-shadows]
+    note: 'Cape Town "Day Zero" drought 2017-2018, then refilled; DWS weekly data (later).'
+  - id: vaal-za
+    name: Vaal Dam
+    country: ZA
+    continent: Africa
+    hemisphere: S
+    place: Vaal Dam
+    kind: reservoir
+    reference: {source: dws, ref: null}
+    difficulties: [turbid, indented-shore]
+    note: 'Highveld, turbid water, branched shoreline.'
+  - id: al-massira-ma
+    name: Al Massira
+    country: MA
+    continent: Africa
+    hemisphere: N
+    place: Barrage Al Massira
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [drying, arid]
+    note: 'Fell to a few % of capacity in 2022-2024: tests very low levels.'
+  # --- Asia -------------------------------------------------------------------------------
+  - id: tarbela-pk
+    name: Tarbela
+    country: PK
+    continent: Asia
+    hemisphere: N
+    place: Tarbela Reservoir
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [haze, relief-shadows, turbid, snow-ice]
+    note: 'Sediment-laden Indus water, monsoon haze, Himalayan foothills.'
+  - id: gobind-sagar-in
+    name: Gobind Sagar
+    country: IN
+    continent: Asia
+    hemisphere: N
+    place: Gobind Sagar
+    kind: reservoir
+    reference: {source: cwc, ref: null}
+    difficulties: [haze, relief-shadows]
+    note: 'Bhakra dam; monsoon cloud for months; CWC weekly bulletin (later).'
+  - id: ataturk-tr
+    name: Atatürk
+    country: TR
+    continent: Asia
+    hemisphere: N
+    place: Atatürk Barajı Gölü
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [indented-shore, huge, multi-tile, arid]
+    note: 'Euphrates; very long arms in dry hills.'
+  - id: danjiangkou-cn
+    name: Danjiangkou
+    country: CN
+    continent: Asia
+    hemisphere: N
+    place: 丹江口水库
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [haze, indented-shore, multi-tile]
+    note: 'Source of the South-North water transfer; non-Latin name; haze.'
+  # --- North America ----------------------------------------------------------------------
+  - id: mead-us
+    name: Lake Mead
+    country: US
+    continent: North America
+    hemisphere: N
+    place: Lake Mead
+    kind: reservoir
+    reference: {source: resopsus, ref: null}
+    difficulties: [arid, relief-shadows, indented-shore, drying]
+    note: 'Record low 2022; ResOpsUS daily storage to 2020, Hydroweb after.'
+  - id: powell-us
+    name: Lake Powell
+    country: US
+    continent: North America
+    hemisphere: N
+    place: Lake Powell
+    kind: reservoir
+    reference: {source: resopsus, ref: null}
+    difficulties: [relief-shadows, indented-shore, multi-tile, arid]
+    note: 'Deep canyons: shadows and narrow arms below 20 m pixels.'
+  - id: oroville-us
+    name: Lake Oroville
+    country: US
+    continent: North America
+    hemisphere: N
+    place: Lake Oroville
+    kind: reservoir
+    reference: {source: resopsus, ref: null}
+    difficulties: [relief-shadows, indented-shore, drying]
+    note: 'Large swings between drought (2021) and full (2017, 2019, 2023).'
+  - id: elephant-butte-us
+    name: Elephant Butte
+    country: US
+    continent: North America
+    hemisphere: N
+    place: Elephant Butte Reservoir
+    kind: reservoir
+    reference: {source: resopsus, ref: null}
+    difficulties: [turbid, drying, arid]
+    note: 'Often below 10 % of capacity; muddy delta at the north end.'
+  - id: manicouagan-ca
+    name: Manicouagan
+    country: CA
+    continent: North America
+    hemisphere: N
+    place: Réservoir Manicouagan
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [snow-ice, high-latitude, multi-tile]
+    note: 'Ring-shaped impact-crater reservoir; ice half of the year.'
+  - id: chapala-mx
+    name: Chapala
+    country: MX
+    continent: North America
+    hemisphere: N
+    place: Lago de Chapala
+    kind: lake
+    reference: {source: hydroweb, ref: null}
+    difficulties: [turbid, floating-vegetation, multi-tile]
+    note: 'Shallow, turbid, water hyacinth; regulated natural lake.'
+  # --- South America ----------------------------------------------------------------------
+  - id: sobradinho-br
+    name: Sobradinho
+    country: BR
+    continent: South America
+    hemisphere: S
+    place: Represa de Sobradinho
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [huge, above-pixel-cap, turbid, drying, multi-tile]
+    note: 'Shallow: a few metres of level move the shore by kilometres; ANA data (later).'
+  - id: furnas-br
+    name: Furnas
+    country: BR
+    continent: South America
+    hemisphere: S
+    place: Represa de Furnas
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [indented-shore, haze, multi-tile]
+    note: 'Extremely dendritic; wet-season cloud.'
+  - id: el-chocon-ar
+    name: Ezequiel Ramos Mexía
+    country: AR
+    continent: South America
+    hemisphere: S
+    place: Embalse Ezequiel Ramos Mexía
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [arid]
+    note: 'Patagonian steppe, wind-roughened clear water.'
+  - id: titicaca-pe
+    name: Titicaca
+    country: PE
+    continent: South America
+    hemisphere: S
+    place: Lago Titicaca
+    kind: lake
+    reference: {source: hydroweb, ref: null}
+    difficulties: [huge, above-pixel-cap, floating-vegetation, multi-tile]
+    note: '3 800 m altitude; reed beds (totora) at the edges; small area change.'
+  # --- Oceania ----------------------------------------------------------------------------
+  - id: hume-au
+    name: Lake Hume
+    country: AU
+    continent: Oceania
+    hemisphere: S
+    place: Lake Hume
+    kind: reservoir
+    reference: {source: bom, ref: null}
+    difficulties: [indented-shore, drying]
+    note: 'Murray River; BoM water storage data (later).'
+  - id: argyle-au
+    name: Lake Argyle
+    country: AU
+    continent: Oceania
+    hemisphere: S
+    place: Lake Argyle
+    kind: reservoir
+    reference: {source: hydroweb, ref: null}
+    difficulties: [huge, turbid, multi-tile]
+    note: 'Tropical north; wet-season cloud, flat flooded margins.'

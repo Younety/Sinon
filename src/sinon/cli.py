@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -1029,6 +1030,133 @@ def validate(
         import webbrowser
 
         webbrowser.open(to_open.resolve().as_uri())
+
+
+def _benchmark_site(lake, cache_dir: Path):
+    """The site of a benchmark lake: from the database, or created once from OpenStreetMap
+    (source "benchmark", ref = lake id, so a second run finds it again)."""
+    from sinon.db import Site, SiteDB
+    from sinon.geocode import geocode
+
+    if lake.site:
+        return _site(lake.site)
+    known = _known_site(f"benchmark:{lake.id}")
+    if known is not None:
+        return known
+    places = geocode(lake.place, country=lake.country.lower())
+    water = [p for p in places if p.category.split("/")[0] in ("natural", "water", "landuse")
+             and p.geometry and p.geometry.get("type") != "Point"]
+    if not water:
+        raise LookupError(f"no lake outline on OpenStreetMap for {lake.place!r}")
+    with SiteDB() as db:
+        site_id = db.upsert_site(
+            Site(name=lake.name, kind=lake.kind, geometry=water[0].geometry,
+                 outline_source="osm", country=lake.country),
+            source="benchmark", source_ref=lake.id)
+        if lake.reference_source and lake.reference_ref:
+            db.add_source(site_id, source=lake.reference_source,
+                          source_ref=lake.reference_ref)
+        return db.get(site_id)
+
+
+@app.command()
+def benchmark(
+    start: datetime = typer.Option(datetime(2024, 1, 1), formats=["%Y-%m-%d"],
+                                   help="YYYY-MM-DD"),
+    end: datetime = typer.Option(datetime(2025, 12, 31), formats=["%Y-%m-%d"],
+                                 help="YYYY-MM-DD"),
+    lakes_file: Path = typer.Option(Path("data/benchmark/reservoirs.yaml"), "--lakes",
+                                    help="Benchmark list"),
+    only: list[str] = typer.Option([], help="Run only these lake ids (repeat)"),
+    run_name: str = typer.Option(
+        None, "--run", help="Run name (folder in outputs/benchmark); default: version and "
+        "git commit, e.g. v0.2.0-0b1ac00"),
+    compare_to: str = typer.Option(None, help="Earlier run to compare with (Δρ column)"),
+    rerun: bool = typer.Option(False, help="Recompute lakes already done in this run"),
+    min_clear: float = typer.Option(0.7, help="Min visible share of the lake per pass"),
+    max_scenes: int = typer.Option(1000, help="Max scenes per calendar year"),
+    workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
+    cache_dir: Path = typer.Option(Path("cache"), help="Local cache (shared with validate)"),
+    out_dir: Path = typer.Option(Path("outputs/benchmark"), help="Run folders"),
+    report: Path = typer.Option(Path("docs/BENCHMARK.md"), help="Markdown report"),
+) -> None:
+    """Validate every lake of the worldwide benchmark list and write docs/BENCHMARK.md.
+
+    Resumable: a lake already done in this run with the same settings is kept (--rerun to
+    redo it). Lakes whose reference source is not in SinoN yet are listed as pending and
+    nothing is downloaded for them. Compare a method change with --compare-to OLD_RUN."""
+    from sinon import __version__
+    from sinon import benchmark as bm
+    from sinon.analysis.series import build_series
+    from sinon.analysis.validate import match, score
+    from sinon.data.backends import SENTINEL_2_L2A
+    from sinon.data.fetch import auto_resolution
+    from sinon.reference.registry import SOURCES, get_source, source_for_site
+
+    lakes = bm.load_lakes(lakes_file)
+    if only:
+        unknown = set(only) - {lk.id for lk in lakes}
+        if unknown:
+            raise typer.BadParameter(f"not in the list: {', '.join(sorted(unknown))}")
+        lakes = [lk for lk in lakes if lk.id in only]
+    rev = bm.code_revision()
+    run_name = run_name or f"v{__version__}" + (f"-{rev}" if rev else "")
+    key = bm.settings_key(start.date(), end.date(), __version__, min_clear=min_clear,
+                          revision=rev)
+    store = bm.RunStore(out_dir, run_name)
+    be = choose_backend(SENTINEL_2_L2A)
+
+    def validate_one(lake):
+        st = _auto_jrc(_benchmark_site(lake, cache_dir))
+        links = {s["source"] for s in st.sources}
+        if lake.reference_source in links:
+            source, ref = source_for_site(st, cache_dir, forced=lake.reference_source)
+        else:
+            source, ref = get_source(lake.reference_source, cache_dir), lake.reference_ref
+        readings = source.series(ref)
+        aoi = st.to_aoi()
+        res = auto_resolution(aoi.bbox)
+        typer.echo(f"  {st.slug}: {aoi.area_km2:.1f} km² ({st.outline_source}), {res:g} m, "
+                   f"reference {source.id}:{ref} ({len(readings)} readings)")
+        points, rejected, truncated = build_series(
+            be, aoi, start.date(), end.date(), ["water"], cache_dir / "clips",
+            min_valid=min_clear, max_scenes=max_scenes, workers=min(max(workers, 1), 8),
+            resolution_m=res, max_extent=_max_extent(st)[0])
+        _check_edge(points, "water", st)
+        pairs = match(points, readings)
+        sc = score(pairs)
+        areas = [p.area_km2 for p in pairs]
+        nature = f"{readings[0].nature}, {readings[0].unit}" if readings else "?"
+        status = bm.classify(sc.n)
+        cause = ""
+        if truncated:
+            cause = "catalogue limit reached for one year (raise --max-scenes). "
+        if status == bm.INSUFFICIENT:
+            cause += (f"{len(points)} passes kept, {len(rejected)} rejected, only {sc.n} "
+                      "within 4 days of a reference reading")
+        nan = math.isnan(sc.spearman)
+        return bm.Result(
+            lake.id, status, key, n=sc.n,
+            spearman=None if nan else round(sc.spearman, 4),
+            pearson=None if nan else round(sc.pearson, 4),
+            monotone_gap_km2=None if nan else round(sc.monotone_gap_km2, 3),
+            monotone_gap_pct=None if nan else round(sc.monotone_gap_pct, 2),
+            area_min_km2=round(min(areas), 3) if areas else None,
+            area_max_km2=round(max(areas), 3) if areas else None,
+            resolution_m=res, outline=st.outline_source, passes_kept=len(points),
+            passes_rejected=len(rejected), reference=f"{source.id}: {ref} ({nature})",
+            cause=cause.strip(), algorithm_version=__version__,
+            extra={"site": st.slug, "outline_km2": round(aoi.area_km2, 2)})
+
+    bm.run(lakes, validate_one, store, key, set(SOURCES), rerun=rerun, echo=typer.echo)
+    everything = store.all()
+    previous = bm.RunStore(out_dir, compare_to).all() if compare_to else None
+    path = bm.write_report(report, bm.load_lakes(lakes_file), everything, run_name=run_name,
+                           start=start.date(), end=end.date(), previous=previous,
+                           previous_name=compare_to)
+    s = bm.summary(list(everything.values()))
+    typer.echo(f"Run {run_name}: {s['counts']}; median ρ "
+               f"{bm._fmt(s['median_spearman'], 3)}. Report: {path}")
 
 
 @app.command()
