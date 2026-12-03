@@ -161,3 +161,26 @@ def test_damaged_cache_file_is_fetched_again(make_tile, tmp_path):
     (again,) = fetch_masks(scene, EarthSearch(), AREA, ["water"], tmp_path)
     assert again.area_km2 == first.area_km2
     assert not list(tmp_path.glob(".*.tmp*"))  # no temporary file left behind
+
+
+def test_overviews_of_a_file_in_degrees_are_not_mistaken_for_metres(tmp_path):
+    """A 30 m layer stored in degrees (JRC) read on a 30 m grid must not use an overview:
+    0.00025° compared with 30 m as if both were metres picked the coarsest copy."""
+    import numpy as np
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_bounds
+
+    from sinon.data.fetch import Grid, _read_on_grid
+
+    path = tmp_path / "deg.tif"
+    data = np.zeros((1, 800, 800), dtype="uint8")
+    data[0, ::2, :] = 1  # stripes one pixel wide: lost in any overview
+    with rasterio.open(path, "w", driver="GTiff", width=800, height=800, count=1,
+                       dtype="uint8", crs="EPSG:4326", tiled=True, nodata=255,
+                       transform=from_bounds(-3.0, 40.0, -2.8, 40.2, 800, 800)) as dst:
+        dst.write(data)
+        dst.build_overviews([2, 4, 8], Resampling.nearest)
+    grid = Grid.for_bbox(BBox(-2.95, 40.05, -2.85, 40.15), 25.0)
+    out = _read_on_grid(str(path), grid, categorical=True, nodata=255)[0]
+    assert 0.35 < (out == 1).mean() < 0.65  # stripes still there: full resolution was read

@@ -22,6 +22,8 @@
   covers; above 5 % the outline is too small for that date, a warning names the dates and a
   stored site's outline is grown by 500 m for the next run. Replaces the "97 % filled"
   warning, which could not tell a full lake from a cut one.
+- Fixed: files stored in degrees (JRC) were read from their coarsest overview, the pixel
+  size in degrees being compared with metres.
 - Maps show a single copy of the world (no repeated continents, no panning past the edges).
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.

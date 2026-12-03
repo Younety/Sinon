@@ -176,7 +176,11 @@ def _read_on_grid(href: str, grid: Grid, *, categorical: bool = False, nodata: i
             w, s, e, n = transform_bounds(src.crs, "EPSG:4326", *src.bounds)
             if grid.east <= w or grid.west >= e or grid.north <= s or grid.south >= n:
                 raise ValueError("area of interest does not intersect the scene")
-            level = _overview_level(abs(src.res[0]), src.overviews(1), grid.resolution_m)
+            native_m = abs(src.res[0])
+            if src.crs and src.crs.is_geographic:  # pixel size in degrees: convert
+                lat = math.radians((grid.south + grid.north) / 2)
+                native_m *= 111_320 * min(1.0, max(math.cos(lat), 0.1))
+            level = _overview_level(native_m, src.overviews(1), grid.resolution_m)
         # Read a reduced-resolution copy when the grid is coarser than the file: far fewer
         # bytes over the network (the file's header is already in GDAL's cache).
         opts = {"OVERVIEW_LEVEL": level} if level >= 0 else {}
