@@ -19,3 +19,26 @@ Seen on other Earth-observation viewers, to consider for the web interface (v0.6
 - Area measurement the same way.
 - A single copy of the world (done in 0.3 for SinoN's maps): no repeated continents when
   zooming out.
+
+## Financial layer (after v1.0)
+
+Turning measurements into decisions. Not before v1.0, but the site database and the
+observations table are designed for it (operator, owner and capacity attributes; versioned
+time series), so nothing done now should close this door.
+
+- **Cross with financial indicators**: commodity prices, company share prices, sector
+  indices, official statistics (EIA stocks, Eurostat production), put side by side with
+  the satellite series of the related sites.
+- **Probable trends**: forecasts built on the satellite series and the indicators, always
+  with their uncertainty and an out-of-sample error against a naive baseline.
+- **Backtesting**: replaying past periods to check whether the signal would have
+  anticipated the indicator, with no look-ahead (only data available at each date).
+- **Company context**: who operates or owns the site, its customers and suppliers, its
+  share of the company's capacity; links between sites of the same group.
+- **Probable consequences of a factor**: "if this reservoir stays low", "if this terminal
+  fills up", "if this strait slows down": which companies, sectors and prices are exposed,
+  from documented relationships (supply chains, contracts, historical correlations), as
+  scenarios, not certainties.
+
+Limits to keep in mind: correlation is not causation; every claim needs a validated link
+and an uncertainty; no individual investment advice.
