@@ -14,8 +14,10 @@ from sinon.reference.base import OutsideCoverage, ReferenceSource
 from sinon.reference.hydroweb import HydrowebSource
 from sinon.reference.miteco import MitecoSource
 from sinon.reference.resopsus import ResOpsUSSource
+from sinon.reference.rm_bulletin import RMBulletinSource
 
-SOURCES: dict[str, type[ReferenceSource]] = {s.id: s for s in (MitecoSource, ResOpsUSSource, HydrowebSource)}
+SOURCES: dict[str, type[ReferenceSource]] = {s.id: s for s in (MitecoSource, ResOpsUSSource, HydrowebSource,
+                                                       RMBulletinSource)}
 
 
 def get_source(source_id: str, cache_dir: Path = Path("cache")) -> ReferenceSource:

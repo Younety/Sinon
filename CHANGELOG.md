@@ -64,6 +64,8 @@
 - `sinon sites export` writes compact GeoJSON with coordinates rounded to 6 decimals, and
   `--simplify METRES`. Example export: `data/sites/reservoirs_es.geojson` (359 reservoirs,
   10 m simplification, ODbL).
+- Rhône-Méditerranée bulletins reference source: monthly fill ratio of about 25 French
+  reservoirs read from the PDF tables (Sept. 2017 – Nov. 2022); `pypdf` added to `eo`.
 - Hydroweb reference source (Theia/CNES): satellite-altimetry water level of about 400
   large lakes worldwide, with a free account's API key (`SINON_HYDROWEB_API_KEY`); 18
   benchmark lakes linked to it, seven lakes not in Hydroweb replaced by similar ones.
