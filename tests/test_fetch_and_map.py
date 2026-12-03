@@ -115,6 +115,22 @@ def test_boa_offset_rules():
                        "earthsearch:boa_offset_applied": True}) == 0
 
 
+def test_boa_offset_checked_against_the_data():
+    props = {"s2:processing_baseline": "05.11", "earthsearch:boa_offset_applied": False}
+    raw = np.full((10, 10), 1500, dtype="uint16")  # offset still in: all above 1000
+    raw[0, 0] = 990  # noise on one dark pixel is not enough to cancel the offset
+    raw[1, :] = 0  # no data is ignored
+    assert boa_offset(props, raw) == -1000
+    # Mislabelled file, offset already removed: water at 200, land at 600 (Buendía,
+    # 6 Feb 2025). Subtracting 1000 again would give negative reflectances.
+    removed = np.full((10, 10), 600, dtype="uint16")
+    removed[:5] = 200
+    assert boa_offset(props, removed) == 0
+    # The data never add an offset the metadata do not announce.
+    assert boa_offset({"s2:processing_baseline": "05.11",
+                       "earthsearch:boa_offset_applied": True}, raw) == 0
+
+
 def test_aoi_from_geojson_feature_collection(tmp_path):
     path = tmp_path / "aoi.geojson"
     path.write_text(json.dumps({"type": "FeatureCollection", "features": [{

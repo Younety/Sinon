@@ -108,8 +108,14 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   82.6 km² full). **Record levels**: if water covers > 5 % of the outline's edge on a
   pass **and** the pass is not an outlier **and** water fills ≥ 90 % of the JRC max extent
   (measured inside it; `series.record_levels`), grow the stored outline by 500 m, ask to
-  re-run; otherwise mark the pass `doubtful`, outline untouched (winter terrain shadows on
-  Buendía: 82–86 % filled vs 93–99 % for real high water). `--jrc` always restarts from
+  re-run; otherwise mark the pass `doubtful`, outline untouched (the 6 Feb 2025 false
+  water on Buendía, 82–86 % filled vs 93–99 % for real high water, was the offset error
+  below, not shadows; the rule stays as a guard).
+- **Radiometric offset checked against the data** (2026-12-03): Earth Search labels some
+  Sentinel-2C files `boa_offset_applied: False` while they are corrected (Buendía 6 and
+  26 Feb 2025). `indices.boa_offset(props, sample)` cancels the −1000 when > 2 % of a
+  visible band's pixels are below 1000 (raw file: 0.15 %; corrected: ≥ 10 %). Data can only
+  cancel the offset, never add it. `--jrc` always restarts from
   `base_geometry` (the imported outline), so it is idempotent.
 - **Cache keyed by grid, not outline** (2026-12-03): imagery grids are the AOI bbox snapped
   outwards to 0.05° (`Grid.snapped`, `SNAP_DEG`); band/preview files are named
@@ -135,20 +141,21 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   everywhere, observations saved, JRC outlines, record-level edge check, single-world maps.
   JRC outlines checked (2026-12-03): Buendía max extent 40.5 km² → outline 80.7 km² (the
   "> 43 km²" expectation was wrong: JRC covers 1984–2020 and Buendía peaked at 891 hm³ in
-  June 1998, below 2025's 930 hm³). Validation with JRC outlines, no `--buffer`, in README:
-  Buendía n = 84, ρ 0.963, r 0.963 (20 m); La Serena n = 75, ρ 0.869, r 0.940 (40 m).
+  June 1998, below 2025's 930 hm³). Validation with JRC outlines, no `--buffer`, after the
+  offset fix, in README: Buendía n = 84, ρ 0.994, r 0.993 (20 m); La Serena n = 76,
+  ρ 0.902, r 0.977 (40 m, catalogue-limited).
+  The "winter terrain shadows" (+12 km² on Buendía 6 Feb 2025) were the offset error; the
+  DEM shows 0.02 km² of shadow there. A DEM shadow mask (Copernicus GLO-30 + STAC sun
+  angles, self + cast shadows) is drafted on local branch `terrain-shadows`, not wired in:
+  only worth it in mountains, with validation data there. Ask the author before resuming.
   **Next steps, in order:**
-  1. Terrain shadows in winter are taken for water (ESA SCL says "water" too): +12 km² on
-     Buendía 6 Feb 2025. Proper fix = shadow mask from a DEM (Copernicus GLO-30) and the
-     sun angles in the STAC metadata, shadowed pixels = unknown (gap-filled). Ask the author first:
-     it is a method change that needs re-validation.
-  2. La Serena hits "Catalogue limit reached" (3 tiles × 2 years > `--max-scenes`): raise
+  1. La Serena hits "Catalogue limit reached" (3 tiles × 2 years > `--max-scenes`): raise
      the default or paginate by year, then re-validate.
-  3. The 80 unmatched MITECO names (e.g. Alcalá del Río, Algeciras, Arenós, La Breña II,
+  2. The 80 unmatched MITECO names (e.g. Alcalá del Río, Algeciras, Arenós, La Breña II,
      El Carpio): check how OSM tags them; manual mapping file if needed.
-  4. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
+  3. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
      without re-importing; then oil terminals (OSM + Global Energy Monitor).
-  5. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
+  4. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
 - Known oddity: a one-off rasterio `NotGeoreferencedWarning`. Located (2026-12-03): raised in
   `rasterio.features.geometry_mask` (`fetch._inside`, via `aoi_cloud_free_fraction`) in a
   worker thread; reproduced by `test_timeline_page_lists_every_kept_pass`, not when called

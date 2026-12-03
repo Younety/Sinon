@@ -37,6 +37,13 @@
   Small areas read a slightly larger box; the polygon still decides what is counted.
 - Validation with JRC outlines (no `--buffer`): Buendía n = 84, ρ 0.963, r 0.963 (20 m);
   La Serena n = 75, ρ 0.869, r 0.940 (40 m).
+- Fixed: Sentinel-2 files whose metadata wrongly say the -1000 radiometric offset is still
+  to be removed (two Sentinel-2C passes over Buendía, 6 and 26 Feb 2025, on Earth Search)
+  had it removed twice: negative reflectance on the lake, ~12 km² of dark slopes taken for
+  water. The offset is now checked against a visible band of each file (more than 2 % of
+  the pixels below 1000 = already removed). Validation: Buendía n = 84, ρ 0.994, r 0.993
+  (was 0.963 / 0.963); La Serena n = 76, ρ 0.902, r 0.977 (was 0.869 / 0.940, still
+  catalogue-limited). The "winter terrain shadows" below were this error.
 - Maps show a single copy of the world (no repeated continents, no panning past the edges).
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.

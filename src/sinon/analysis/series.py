@@ -185,9 +185,10 @@ def touching_edge(points, mask: str, limit: float = EDGE_CONTACT_LIMIT) -> list:
 
 
 # A pass reaching the outline's edge counts as a record level only if the lake also fills
-# at least this share of its maximum extent. Winter terrain shadows on Buendía (6 Feb
-# 2025, 580 hm³) reached 32 % of the edge with 82-86 % of the extent filled; real high
-# water (May-June 2025, 920-930 hm³) filled 93-99 %.
+# at least this share of its maximum extent: dark land taken for water reaches the edge
+# without filling the lake. On Buendía, 6 Feb 2025 (580 hm³), a radiometric error (offset
+# removed twice, since fixed) made dark slopes "water": 32 % of the edge, 82-86 % of the
+# extent; real high water (May-June 2025, 920-930 hm³) filled 93-99 %.
 RECORD_SHARE = 0.9
 
 

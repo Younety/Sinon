@@ -110,8 +110,8 @@ usable pass matched to the closest weekly reading, at most 4 days apart):
 
 | Reservoir | Capacity | Volume range | Outline | Pixel | Matched dates | Spearman ρ | Pearson r |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | JRC max extent + 250 m (80.7 km²) | 20 m | 84 | 0.96 | 0.96 |
-| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | JRC max extent + 250 m (292.7 km²) | 40 m | 75 | 0.87 | 0.94 |
+| Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | JRC max extent + 250 m (80.7 km²) | 20 m | 84 | 0.99 | 0.99 |
+| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | JRC max extent + 250 m (292.7 km²) | 40 m | 76 | 0.90 | 0.98 |
 
 Outline: the OpenStreetMap outline extended to every pixel seen as water in 1984–2020 (JRC
 Global Surface Water), plus 250 m (see "Sites of interest"). With the v0.2 outline
@@ -120,12 +120,22 @@ Global Surface Water), plus 250 m (see "Sites of interest"). With the v0.2 outli
 same or slightly better scores. On Buendía, 10, 20 and 40 m pixels give the same Spearman
 score; at 40 m the largest area is about 2.5 % lower (narrow arms are lost).
 La Serena straddles three satellite tiles, has a long, branching shore and is often hazy;
-its lower score comes from those dates.
+its lower score comes from those dates. Its figure is provisional: the catalogue query still
+hits its scene limit over three tiles and two years, so some passes are missing.
 
-Known limit: in winter, the low sun casts terrain shadows that the water rule (and ESA's own
-scene classification) takes for water. On Buendía they add up to ~12 km² on 6 Feb 2025.
-The outlier filter catches some of them, not all (two shadowed passes in a row hide each
-other); when the water reaches the outline's edge while the lake is far from its maximum
+Before the radiometric check described below, the same runs gave 0.96 / 0.96 (Buendía,
+n = 84) and 0.87 / 0.94 (La Serena, n = 75): two Sentinel-2C passes over Buendía (6 and
+26 February 2025) are labelled "offset not applied" by Earth Search while their files are
+already corrected; removing the offset again made the lake negative and dark slopes look
+like water (about 12 km² too much, wrongly put down to terrain shadows at first). SinoN now
+checks the label against the data: with the offset in the file, less than 2 % of the pixels
+of a visible band can sit below it (0.15 % measured on a raw file); once removed, water and
+shade put at least 10 % there (90 passes over Buendía).
+
+Known limit: in steep terrain and low winter sun, shadowed slopes are dark like water and
+can pass the water rule. On Buendía the relief is too gentle for this to matter (0.02 km²
+of shadow in the outline on 6 Feb 2025, sun 32° high, Copernicus DEM); it is untested in
+mountains. When the water reaches the outline's edge while the lake is far from its maximum
 extent, the pass is marked *doubtful* and the outline is left alone (see below).
 
 ### Sites of interest

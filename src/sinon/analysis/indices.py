@@ -172,15 +172,36 @@ def compute_mask(spec: MaskSpec, bands: dict[str, np.ndarray], scl: np.ndarray |
     return result & judgeable(spec, bands, scl, usable)
 
 
-def boa_offset(properties: dict) -> float:
-    """Offset to add to digital numbers, read from STAC properties."""
+# With the -1000 offset still in the data, a digital number below 1000 is a negative
+# reflectance: only noise on the darkest pixels, 0.15 % of the pixels on Buendía (raw file,
+# Planetary Computer, 6 Feb 2025). Once the offset is removed, water and shadows sit below
+# 1000: at least 10 % of the pixels on 90 Earth Search passes over Buendía (2024-2025).
+OFFSET_REMOVED_SHARE = 0.02
+
+
+def boa_offset(properties: dict, sample=None) -> float:
+    """Offset to add to digital numbers, read from STAC properties, checked against the
+    data when a `sample` (raw digital numbers of a visible band of the same file) is given.
+
+    The check exists because metadata can be wrong: Earth Search marks two Sentinel-2C
+    passes over Buendía (6 and 26 February 2025) `boa_offset_applied: False` while their
+    files are already corrected; removing 1000 again made the lake negative and dark
+    slopes "water". The data only ever cancel the offset, never add one: when in doubt
+    (e.g. an area entirely bright, where few pixels fall below 1000), the metadata win.
+    """
     if properties.get("earthsearch:boa_offset_applied"):
         return 0.0
     baseline = str(properties.get("s2:processing_baseline", "0"))
     try:
-        return -1000.0 if float(baseline) >= 4.0 else 0.0
+        offset = -1000.0 if float(baseline) >= 4.0 else 0.0
     except ValueError:
         return 0.0
+    if offset and sample is not None:
+        data = np.asarray(sample)
+        data = data[data > 0]  # 0 = no data
+        if data.size and float((data < 1000).mean()) > OFFSET_REMOVED_SHARE:
+            return 0.0
+    return offset
 
 
 def mask_rgba(mask: np.ndarray, colour: tuple[int, int, int], opacity: int = 170) -> np.ndarray:

@@ -445,8 +445,19 @@ def fetch_masks(scene: SceneRef | Sequence[SceneRef], backend: DataBackend, area
     # Every mask needs at least one band to know where data exists.
     needed = sorted({b for m in masks for b in MASKS[m].bands} or {"green"})
 
+    # One offset per file, checked on a visible band (see boa_offset): dark water keeps
+    # visible bands well above the offset, unlike near or short-wave infrared.
+    probe = next((b for b in ("green", "red", "blue") if b in needed), "green")
+    offsets = {}
+    for sc in scenes:
+        sample = None
+        if boa_offset(sc.properties):
+            sample = _band(sc, backend, probe, grid,
+                           out_dir / f"{sc.id}_{grid.key}_{probe}.tif", refresh)
+        offsets[sc.id] = boa_offset(sc.properties, sample)
+
     def to_reflectance(raw, sc):
-        return reflectance(raw, boa_offset(sc.properties))
+        return reflectance(raw, offsets[sc.id])
 
     bands, has_data = {}, None
     for b in needed:
