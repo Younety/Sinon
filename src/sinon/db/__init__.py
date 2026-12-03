@@ -170,9 +170,11 @@ class SiteDB:
             if row:
                 site_id = row["site_id"]
                 current = self.con.execute(
-                    "SELECT verified, base_geometry FROM sites WHERE id=?", (site_id,)).fetchone()
-                same_base = (current["base_geometry"] is not None
-                             and shape(json.loads(current["base_geometry"])).equals(geom))
+                    "SELECT verified, base_geometry, geometry FROM sites WHERE id=?",
+                    (site_id,)).fetchone()
+                # No base stored = the base is the outline itself (never extended).
+                base = current["base_geometry"] or current["geometry"]
+                same_base = shape(json.loads(base)).equals(geom)
                 if not current["verified"] and same_base:
                     self.con.execute(
                         "UPDATE sites SET name=?, kind=?, country=?, region=?, "
@@ -182,11 +184,11 @@ class SiteDB:
                 elif not current["verified"]:
                     self.con.execute(
                         "UPDATE sites SET name=?, kind=?, country=?, region=?, lon=?, lat=?, "
-                        "west=?, south=?, east=?, north=?, geometry=?, base_geometry=?, "
+                        "west=?, south=?, east=?, north=?, geometry=?, base_geometry=NULL, "
                         "outline_source=?, area_km2=?, attributes=json_patch(attributes, ?), "
                         "updated_at=? WHERE id=?",
                         (site.name, site.kind, site.country, site.region, point.x, point.y,
-                         w, s, e, n, json.dumps(mapping(geom)), json.dumps(mapping(geom)),
+                         w, s, e, n, json.dumps(mapping(geom)),
                          site.outline_source, area, json.dumps(site.attributes), now, site_id))
             else:
                 slug = self._free_slug(site.slug or slugify(
@@ -198,7 +200,10 @@ class SiteDB:
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (slug, site.name, site.kind, site.country, site.region, point.x, point.y,
                      w, s, e, n, json.dumps(mapping(geom)),
-                     json.dumps(mapping(shape(site.base_geometry or site.geometry))),
+                     # Stored only when it differs: the outline is often the whole weight
+                     # of a row, and most sites are never extended.
+                     None if site.base_geometry is None or shape(site.base_geometry).equals(geom)
+                     else json.dumps(site.base_geometry),
                      site.outline_source, area,
                      json.dumps(site.attributes), int(site.verified), now, now))
                 site_id = cur.lastrowid
@@ -240,14 +245,16 @@ class SiteDB:
         point = geom.representative_point()
         w, s, e, n = geom.bounds
         with self.con:
+            if not base:  # an extension: keep what it extends, if not stored yet
+                self.con.execute("UPDATE sites SET base_geometry=COALESCE(base_geometry, "
+                                 "geometry) WHERE id=?", (site_id,))
             self.con.execute(
                 "UPDATE sites SET geometry=?, outline_source=?, area_km2=?, lon=?, lat=?, "
                 "west=?, south=?, east=?, north=?, updated_at=? WHERE id=?",
                 (json.dumps(mapping(geom)), outline_source, AOI(mapping(geom)).area_km2,
                  point.x, point.y, w, s, e, n, _now(), site_id))
             if base:
-                self.con.execute("UPDATE sites SET base_geometry=geometry WHERE id=?",
-                                 (site_id,))
+                self.con.execute("UPDATE sites SET base_geometry=NULL WHERE id=?", (site_id,))
             if max_extent is not None:
                 self.con.execute("UPDATE sites SET max_extent_geometry=? WHERE id=?",
                                  (json.dumps(max_extent), site_id))

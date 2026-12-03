@@ -81,7 +81,7 @@ def jrc_extent(box: BBox, backend=None):
 
 
 def lake_outline(aoi: AOI, *, margin_m: float = DEFAULT_MARGIN_M, backend=None,
-                 extent=None) -> OutlineResult:
+                 extent=None, base_label: str = "osm") -> OutlineResult:
     """Outline of the lake drawn as `aoi` (usually from OSM), extended to its maximum
     extent since 1984 (see module docstring). `extent` = (water, grid) skips the download
     (tests, or a caller that already has it)."""
@@ -107,7 +107,8 @@ def lake_outline(aoi: AOI, *, margin_m: float = DEFAULT_MARGIN_M, backend=None,
     if isinstance(grown, MultiPolygon) and len(grown.geoms) == 1:
         grown = grown.geoms[0]
     geometry = mapping(grown)
-    source = OUTLINE_SOURCE + ("+osm" if jrc is not None else "-none+osm") + \
+    source = OUTLINE_SOURCE + (f"+{base_label}" if jrc is not None
+                               else f"-none+{base_label}") + \
         (f"+{margin_m:g}m" if margin_m > 0 else "")
     jrc_area = AOI(mapping(jrc)).area_km2 if jrc is not None else 0.0
     jrc_geom = mapping(fill(jrc)) if jrc is not None else None

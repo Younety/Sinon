@@ -147,13 +147,42 @@ def sites_add(
 
 @sites_app.command("import")
 def sites_import(
-    what: str = typer.Argument(..., help="'reservoirs-es', or a GeoJSON file"),
+    what: str = typer.Argument(
+        ..., help="'reservoirs-es', 'reservoirs-world', or a GeoJSON file"),
     kind: str = typer.Option(None, help="Kind for GeoJSON features without one"),
     refresh: bool = typer.Option(False, help="Ignore cached downloads"),
+    min_area: float = typer.Option(
+        1.0, help="reservoirs-world: smallest surface kept (km², as mapped in GDW)"),
+    country: list[str] = typer.Option(
+        [], help="reservoirs-world: only these countries, English names as in GDW "
+                 "('Spain', 'United States'; repeat)"),
 ) -> None:
     """Fill the database: Spanish reservoirs (MITECO names and capacities, OpenStreetMap
-    outlines), or any GeoJSON file (an export, outlines drawn on geojson.io...)."""
+    outlines), reservoirs worldwide (Global Dam Watch, successor of GRanD), or any GeoJSON
+    file (an export, outlines drawn on geojson.io...)."""
     from sinon.db import SiteDB
+
+    if what == "reservoirs-world":
+        from sinon.db import world
+
+        typer.echo("Global Dam Watch v1.0: one download from figshare (70 MB, kept in "
+                   "cache/sites)...")
+        if refresh:
+            (Path("cache") / "sites" / world.ZIP_NAME).unlink(missing_ok=True)
+        rows = world.read_gdw(world.download(Path("cache") / "sites"),
+                              min_area_km2=min_area, countries=country or None)
+        typer.echo(f"{len(rows)} reservoir(s) of at least {min_area:g} km²; saving...")
+        with SiteDB() as db:
+            rep = world.import_world(db, rows)
+        typer.echo(f"{len(rep.added)} added, {len(rep.updated)} updated, {len(rep.linked)} "
+                   f"already known from another source (GDW record linked to them; "
+                   f"{len(rep.outline_replaced)} outline(s) far too small replaced by GDW's), "
+                   f"{len(rep.skipped)} skipped.")
+        if rep.outline_replaced:
+            typer.echo("Outlines replaced: " + ", ".join(rep.outline_replaced[:20])
+                       + (" ..." if len(rep.outline_replaced) > 20 else ""))
+        typer.echo(world.ATTRIBUTION + ".")
+        return
 
     if what == "reservoirs-es":
         from sinon.db.importers import fetch_spain_reservoirs, import_spain_reservoirs
@@ -174,7 +203,8 @@ def sites_import(
         return
     path = Path(what)
     if not path.exists():
-        raise typer.BadParameter(f"{what!r}: neither 'reservoirs-es' nor an existing file")
+        raise typer.BadParameter(
+            f"{what!r}: neither 'reservoirs-es', 'reservoirs-world' nor an existing file")
     with SiteDB() as db:
         n = db.import_geojson(path, default_kind=kind)
     typer.echo(f"{n} site(s) imported from {path}")
@@ -229,7 +259,8 @@ def sites_outline(
             raise typer.BadParameter("--all goes with --jrc")
         with SiteDB() as db:
             todo = [st for kind in ("reservoir", "lake")
-                    for st in db.search(kind=kind, limit=10**6) if st.outline_source == "osm"]
+                    for st in db.search(kind=kind, limit=10**6)
+                    if st.outline_source in IMPORTED_OUTLINES]
         typer.echo(f"{len(todo)} site(s) to extend; one small read per site...")
         for i, st in enumerate(todo, 1):
             try:
@@ -259,6 +290,17 @@ def sites_outline(
 
 
 WATER_KINDS = ("reservoir", "lake")
+# Outlines as imported, traced at one water level: grown to the JRC maximum extent first.
+IMPORTED_OUTLINES = ("osm", "gdw")
+
+
+def _base_label(st) -> str:
+    """Where the site's base outline came from: 'osm', 'gdw'... also read back from an
+    extended outline's label ('jrc_gsw_max_extent+gdw+250m')."""
+    if st.outline_source in IMPORTED_OUTLINES:
+        return st.outline_source
+    parts = st.outline_source.split("+")
+    return parts[1] if len(parts) > 1 and parts[1] in IMPORTED_OUTLINES else "osm"
 
 
 def _jrc_outline(st, margin: float = 250.0, quiet: bool = False):
@@ -268,13 +310,14 @@ def _jrc_outline(st, margin: float = 250.0, quiet: bool = False):
 
     # From the outline as imported, not the current one: running this twice must give the
     # same outline, not one grown by the margin each time.
-    res = lake_outline(st.base_aoi(), margin_m=margin)
+    res = lake_outline(st.base_aoi(), margin_m=margin, base_label=_base_label(st))
     with SiteDB() as db:
         db.set_outline(st.id, res.geometry, res.source, max_extent=res.jrc_geometry)
         db.set_attributes(st.id, {"max_water_extent_km2_1984_2020": round(res.jrc_area_km2, 2)})
         st = db.get(st.id)
     if not quiet:
-        typer.echo(f"{st.slug}: outline from OSM extended to the maximum water extent "
+        typer.echo(f"{st.slug}: outline ({_base_label(st)}) extended to the maximum "
+                   f"water extent "
                    f"1984-2020 ({res.jrc_area_km2:.1f} km², JRC Global Surface Water) "
                    f"+ {margin:g} m = {st.area_km2:.1f} km²")
     return st
@@ -282,7 +325,7 @@ def _jrc_outline(st, margin: float = 250.0, quiet: bool = False):
 
 def _auto_jrc(st):
     """A water body still outlined by OSM alone gets its maximum extent first (once)."""
-    if st.kind not in WATER_KINDS or st.outline_source != "osm":
+    if st.kind not in WATER_KINDS or st.outline_source not in IMPORTED_OUTLINES:
         return st
     try:
         return _jrc_outline(st)
@@ -939,8 +982,7 @@ def validate(
     if aoi_file:
         aoi = AOI.from_geojson(aoi_file)
     elif db_site is not None and not place:
-        if db_site.outline_source == "osm":
-            db_site = _auto_jrc(db_site)
+        db_site = _auto_jrc(db_site)
         typer.echo(f"Outline: site {db_site.slug} from the database ({db_site.outline_source})")
         aoi = db_site.to_aoi()
     else:

@@ -3,6 +3,14 @@
 ## [Unreleased] — v0.3
 
 ### Added
+- `sinon sites import reservoirs-world`: reservoirs worldwide from Global Dam Watch v1.0
+  (successor of GRanD; 11 055 reservoirs ≥ 1 km² by default, `--min-area`, `--country`),
+  idempotent by GDW id. A reservoir already known (OSM, MITECO) gets the GDW record as a
+  source and its attributes (capacity, river, use, GRanD id) instead of a second site; its
+  outline is replaced only when under half of GDW's. GDW outlines are grown to the JRC
+  maximum extent on first use, like OSM ones. GeoDAR v1.1 evaluated and not used.
+- The imported outline is stored apart only once a site's outline is extended (database
+  141 MB instead of 241 MB with the world inventory).
 - Site database (SQLite, one file in the user data folder; `sinon db path`): sites of any
   kind (`sinon sites kinds`: reservoirs, oil terminals, data centres, farmland, mines...),
   outline, attributes, tags, sources, objects inside a site, and observations versioned by

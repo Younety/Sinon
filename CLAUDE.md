@@ -89,7 +89,7 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 | `reference/miteco.py` | Spanish reservoirs, weekly volumes, auto-download (weekly, ETag); `MitecoSource` |
 | `benchmark.py` | Worldwide benchmark: `load_lakes` (data/benchmark/reservoirs.yaml), `RunStore` (outputs/benchmark/<run>/<lake>.json, resumable by settings key), `run`, `summary`, `write_report` → docs/BENCHMARK.md; CLI `sinon benchmark` does the validation |
 | `report/maps.py`, `report/timeline.py` | Folium maps, timeline page (photo + mask, slider), home button, single world |
-| `db/` | SQLite site database: `SiteDB`, `kinds.py` (20 kinds), `importers.py` (Spain reservoirs), `outlines.py` (JRC max extent) |
+| `db/` | SQLite site database: `SiteDB`, `kinds.py` (20 kinds), `importers.py` (Spain reservoirs), `world.py` (Global Dam Watch import, matching with known sites), `countries.py` (English name → ISO2), `outlines.py` (JRC max extent) |
 | `agent/`, `modules/`, `api/` | Placeholders for later milestones |
 
 ## 6. Decisions already taken (and why — do not reopen without a reason)
@@ -129,6 +129,8 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   (capacity + unit, operator, status, start_year…) plus kind-specific ones in JSON;
   sources table makes imports idempotent; verified sites are never overwritten;
   observations versioned by algorithm (new version = new rows).
+- **Imported outlines grown first**: `cli.IMPORTED_OUTLINES` = osm, gdw (2026-12-03); the
+  label keeps the base (`jrc_gsw_max_extent+gdw+250m`).
 - **Lake outlines = JRC max water extent pieces touching the OSM outline ∪ OSM, holes
   filled, + 250 m** (OSM outlines are traced at one level: Buendía 36 km² mapped vs
   82.6 km² full). **Record levels**: if water covers > 5 % of the outline's edge on a
@@ -214,8 +216,20 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   Cottage Grove 99 (33 lakes, 4 small); (d) done: RM bulletins adapter (index found at
   `/bsh` + archive page; 50 monthly fill ratios per lake, 2017-09 → 2022-11); (e) more small lakes with a precise reference;
   (f) rerun the benchmark. Timeline chart now has date, area and reference axes.
-  4. Worldwide site inventory: evaluate GeoDAR v1.1 and GRanD → `sites import
-     reservoirs-world` (idempotent (source, id) pairs); OSM per country as a complement.
+  4. Done (code; real database not imported yet): `sites import reservoirs-world` from
+     **Global Dam Watch v1.0** (successor of GRanD v1.3, CC BY 4.0, 35 295 reservoirs, names
+     for 28 %: GOODD ones found on imagery have none, slug `reservoir-gdw-<id>`). GeoDAR
+     v1.1 rejected: no names, capacity for 1 in 3, 7 280 of its 8 263 reservoirs ≥ 1 km² inside
+     a GDW polygon, 16 of the rest with a capacity. Default ≥ 1 km² = 11 055 reservoirs, 1 min,
+     DB 27 → 141 MB (polygons simplified ~10 m; base outline stored only once extended).
+     Matching with known sites: on the *imported* outline (Alcántara's JRC outline swallowed
+     Torrejón), overlap on the smaller of the two ≥ 50 %, one record per site, best first; a
+     known outline under half of GDW's is replaced (vellon-el-pedrezuela, cuevas-de-almanzora).
+     Spain trial: 206 linked, 25 new, of which MITECO names never found in OSM (La Loteta,
+     Irueña, Villar del Rey, Villalba de los Barros...: link them to MITECO next) and duplicates
+     of the broken fresneda-es, los-molinos-es, torrejon-tajo-tietar-es (0 km² outlines: delete
+     them, move the MITECO link to the GDW site). Import the real DB after the benchmark run.
+     OSM per country stays a later complement.
   5. Robustness tests (synthetic, offline): non-Latin names (slugify), southern hemisphere
      and high latitudes, antimeridian, UTM zone mixing, lakes above the pixel cap, no JRC
      coverage, reference coverage messages.

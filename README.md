@@ -173,6 +173,7 @@ operator, status...) and where it comes from. Measurements made on a site are sa
 
 ```bash
 sinon sites import reservoirs-es     # every Spanish reservoir: MITECO names, OSM outlines
+sinon sites import reservoirs-world  # 11 000 reservoirs ≥ 1 km² worldwide (Global Dam Watch)
 sinon sites list buendia             # search by name; --kind, --country, --tag, --bbox
 sinon sites show buendia-es          # attributes, sources, saved measurements
 sinon series --site buendia-es --start 2025-01-01 --end 2025-12-31   # any command takes --site

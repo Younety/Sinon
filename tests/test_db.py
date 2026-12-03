@@ -389,3 +389,23 @@ def test_max_extent_is_stored_with_the_outline(tmp_path):
         assert db.get(sid).max_extent_aoi() is None
         db.set_outline(sid, square(1, 40, 0.2), "jrc", max_extent=square(1, 40, 0.15))
         assert db.get(sid).max_extent_aoi().shape.bounds[2] == pytest.approx(1.15)
+
+
+def test_base_outline_stored_only_once_extended():
+    from shapely.geometry import box, mapping
+
+    from sinon.db import Site, SiteDB
+
+    with SiteDB() as db:
+        sid = db.upsert_site(Site("Lake", "lake", mapping(box(0, 0, 1, 1)), "osm"),
+                             source="osm", source_ref="way/9")
+        row = db.con.execute("SELECT base_geometry FROM sites WHERE id=?", (sid,)).fetchone()
+        assert row["base_geometry"] is None  # same as the outline: not stored twice
+        assert db.get(sid).base_aoi().shape.equals(box(0, 0, 1, 1))
+        db.set_outline(sid, mapping(box(0, 0, 2, 2)), "jrc")  # an extension...
+        db.set_outline(sid, mapping(box(0, 0, 3, 3)), "jrc")  # ...and another one
+        assert db.get(sid).base_aoi().shape.equals(box(0, 0, 1, 1))  # base kept
+        # Re-importing the same outline keeps the extension.
+        db.upsert_site(Site("Lake", "lake", mapping(box(0, 0, 1, 1)), "osm"),
+                       source="osm", source_ref="way/9")
+        assert db.get(sid).to_aoi().shape.equals(box(0, 0, 3, 3))
