@@ -1,0 +1,23 @@
+miteco_name,osm_refs,note
+Castro,way/53085064,"Embalse de Castro, Zamora (Duero); same key as Castro, El"
+"Castro, El",way/230233373,"Embalse del Castro, Toledo (Tajo); same key as Castro"
+Pena,way/39935836,"Embalse de Pena, Beceite, Teruel (Ebro); same key as Peña, La"
+"Peña, La",relation/6520193,"Embalse de La Peña, Gállego, Huesca (Ebro); same key as Pena"
+Castrelo,relation/17067996,Encoro de Castrelo de Miño (Miño-Sil)
+Chandrexa,relation/1302863,Encoro de Chandrexa de Queixa (Miño-Sil)
+Boadella,relation/5442040,Pantà de Darnius-Boadella (Catalan internal basins)
+Cornalbo,way/23912727,"Presa de Cornalbo/Cornalvo, Mérida (Guadiana)"
+Odiel,way/202969937,Embalse del Odiel-Perejil (Tinto-Odiel-Piedras)
+Monteagudo,way/414475700,"Embalse de Monteagudo de las Vicarías, Soria (Ebro, Nágima)"
+Algeciras,relation/15447897,"Embalse de la Rambla de Algeciras, Murcia (Segura)"
+Caspe,way/31731305,"Embalse de Caspe II, Guadalope (Ebro): the current dam"
+San Antón,way/26173547,"Endara - San Anton urtegia, Gipuzkoa (Cantábrico Oriental)"
+Montoro,relation/4115863,"Embalse de Montoro I, Ciudad Real (Guadalquivir); Montoro II is a separate small dam"
+Ullivarri,relation/111237,"Ullibarri-Gamboa (Uribarriko urtegia), Álava (Ebro); loose key also hits Balsa de Ulibarri"
+Certescáns,relation/14336670,"Estany de Certascan, Lleida (Ebro)"
+Ciurana,relation/5581963,"Embassament de Siurana, Tarragona (Ebro)"
+Sant Pons,relation/3875446,"Pantà de Sant Ponç, Lleida (Catalan internal basins)"
+Eúgui,way/24397938,"Eugiko urtegia, Navarra (Ebro)"
+Arenós,relation/2566648,"Embalse de Arenoso (Arenós), Castellón (Júcar, Mijares)"
+Casares de Arbas,relation/2860717,"Embalse de Casares, León (Duero)"
+Cortes II,relation/12484760,"Embalse de Cortes de Pallás, Valencia (Júcar)"

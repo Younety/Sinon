@@ -146,7 +146,10 @@ class SiteDB:
     def upsert_site(self, site: Site, *, source: str, source_ref: str,
                     licence: str | None = None, url: str | None = None) -> int:
         """Insert a site, or update the one already known by (source, source_ref).
-        Returns its id. A manual edit (verified site) keeps its outline and name."""
+        Returns its id. A manual edit (verified site) keeps its outline and name. An outline
+        extended since the import (JRC maximum extent, record level) is kept as long as the
+        imported outline is unchanged; a new imported outline replaces it (to be extended
+        again)."""
         from shapely.geometry import mapping, shape
 
         check_kind(site.kind)
@@ -166,9 +169,17 @@ class SiteDB:
         with self.con:
             if row:
                 site_id = row["site_id"]
-                current = self.con.execute("SELECT verified FROM sites WHERE id=?",
-                                           (site_id,)).fetchone()
-                if not current["verified"]:
+                current = self.con.execute(
+                    "SELECT verified, base_geometry FROM sites WHERE id=?", (site_id,)).fetchone()
+                same_base = (current["base_geometry"] is not None
+                             and shape(json.loads(current["base_geometry"])).equals(geom))
+                if not current["verified"] and same_base:
+                    self.con.execute(
+                        "UPDATE sites SET name=?, kind=?, country=?, region=?, "
+                        "attributes=json_patch(attributes, ?), updated_at=? WHERE id=?",
+                        (site.name, site.kind, site.country, site.region,
+                         json.dumps(site.attributes), now, site_id))
+                elif not current["verified"]:
                     self.con.execute(
                         "UPDATE sites SET name=?, kind=?, country=?, region=?, lon=?, lat=?, "
                         "west=?, south=?, east=?, north=?, geometry=?, base_geometry=?, "

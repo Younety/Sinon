@@ -171,6 +171,15 @@ fix an outline with `sinon sites outline SLUG --aoi …` or `--buffer 300`, and 
 with `sinon sites export` / `sinon sites import file.geojson`. `sinon validate` uses the
 reservoir's stored outline when there is one.
 
+The Spanish import finds 359 of MITECO's 402 reservoir names in OpenStreetMap: exact names
+in Spanish, Catalan, Galician, Basque or Aragonese form, then spelling variants ("Riba-roja"
+for "Ribarroja", "Ulibarri" for "Ullivarri") when they point to a single lake, then a
+hand-checked list (`src/sinon/db/miteco_osm_es.csv`) for homonyms in two basins ("Castro",
+Duero, and "Castro, El", Tajo) and partial names ("Castrelo" = "Castrelo de Miño"). A lake
+never goes to two names: a dam replaced by a higher one ("Breña, La" until 2009, then
+"Breña II, La") leaves the lake to the name still reported. Re-importing keeps an outline
+extended since (JRC, record level) unless the OpenStreetMap outline changed.
+
 Lakes and reservoirs get an outline that covers every level they have reached: the
 first time one is measured, its OpenStreetMap outline is extended to the maximum water
 extent seen by Landsat between 1984 and 2020 (JRC Global Surface Water), islands included,

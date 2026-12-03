@@ -51,6 +51,16 @@
   it on ≥ 5 % of its dates: ground flooded in March 2025 at La Serena, often hidden from
   MNDWI (glint, haze, over-corrected green), was never rescued (water area 104 → 93 km²
   while the volume stayed flat).
+- Reservoir import: 359 of 402 MITECO names matched (was 322). Galician and Catalan plural
+  connectors ("Encoro das Portas"), abbreviations without a dot ("Sta"), "A ó B" names,
+  dam numbers ("Breña II" = lake "La Breña"), spelling variants for a single lake (b/v,
+  silent h, doubled letters, joined words), and a hand-checked list for homonyms and partial
+  names (`src/sinon/db/miteco_osm_es.csv`).
+- Fixed: one OSM lake could go to two MITECO names. "Castro" (Duero) and "Castro, El"
+  (Tajo), "Pena" and "Peña, La" (Ebro) shared one outline; now each has its own lake. A dam
+  replaced by a higher one leaves the lake to the name still reported.
+- Fixed: re-importing reservoirs reset outlines extended since (JRC maximum extent, record
+  level) to the OpenStreetMap outline; they are now kept unless that outline changed.
 - Validation reports a third score, the gap to the monotone curve (mean distance between
   each point and the isotonic fit of area on volume, km² and %): Spearman rewards a wrong
   drift on a volume plateau. Validation: Buendía n = 84, ρ 0.994, r 0.992, gap 0.13 km²;

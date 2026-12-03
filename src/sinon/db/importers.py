@@ -38,12 +38,19 @@ SPAIN_RESERVOIRS_QUERY = (
               for f in _FILTERS for tag in ("name", "name:es") for t in ("way", "relation"))
     + ");\nout body geom;")
 
+# Connectors after the prefix, Galician and Catalan plurals included ("Encoro das Portas",
+# "Encoro dos Peares", "Pantà dels Guiamets").
 _PREFIX = re.compile(r"^(embalse|pantano|presa|lago|laguna|ibon|estany|panta|embassament|"
-                     r"encoro|lac|balsa)( de| del| d'| da| do)?\s+")
+                     r"encoro|lac|balsa)( de| del| d'| da| do| das| dos| dels| de les| des)?\s+")
 _SUFFIX = re.compile(r"\s*(ko)?\s*urtegia$")
 _ARTICLE = re.compile(r"^(la|el|los|las|l'|lo|a|o|os|as)\s+")
 _ABBREV = {"nª sª": "nuestra señora", "ntra. sra.": "nuestra señora", "pto.": "puerto",
-           "sta.": "santa", "sto.": "santo", "s.": "san"}
+           "sta.": "santa", "sto.": "santo", "san.": "santo", "s.": "san"}
+_ABBREV_WORDS = {"sta": "santa", "sto": "santo", "pto": "puerto"}  # without the dot
+_ROMAN = re.compile(r"\s+(i|ii|iii|iv)$")
+# Words left out of the loose key: connectors and articles of the languages of Spain.
+_STOPWORDS = {"de", "del", "la", "el", "los", "las", "lo", "d", "da", "do", "das", "dos",
+              "dels", "les", "des", "l"}
 
 
 def _fold(text: str) -> str:
@@ -97,14 +104,34 @@ def miteco_keys(name: str) -> list[str]:
             add(main)
             add(inner)
             add(f"{main} {inner}")
+    words = raw.split()
+    if any(_fold(w) in _ABBREV_WORDS for w in words):
+        raw = " ".join(_ABBREV_WORDS.get(_fold(w), w) for w in words)
     if ", " in raw and raw.rstrip().endswith(" de"):  # "Agavanzal, Nuestra Señora de"
         base, rest = raw.rsplit(", ", 1)
         add(f"{rest} {base}")
     add(raw)
-    for part in re.split(r"\s*-\s*|,", re.sub(r"\(.*?\)", "", raw)):
+    for part in re.split(r"\s*-\s*|,|\s+[oó]\s+", re.sub(r"\(.*?\)", "", raw)):
         if len(_fold(part)) > 2:
             add(part)
+    # Last resort: without a trailing number. MITECO names the reservoir after its current
+    # dam ("Breña II", "Guadalcacín II"), OSM after the lake ("Embalse de La Breña").
+    for k in list(keys):
+        base = _ROMAN.sub("", k)
+        if base != k and len(base) > 2 and base not in keys:
+            keys.append(base)
     return keys
+
+
+def loose_key(key: str) -> str:
+    """A match key with spelling variants folded away, for a second chance: connectors
+    dropped and words joined ("riba roja" = "ribarroja", "conde del guadalhorce" = "conde
+    guadalhorce"), b = v and silent h, doubled letters single ("ulibarri" = "ullivarri"),
+    final m = n ("abraham" = "abrahan")."""
+    t = "".join(w for w in key.split() if w not in _STOPWORDS)
+    t = t.replace("b", "v").replace("h", "")
+    t = re.sub(r"(.)\1+", r"\1", t)
+    return re.sub(r"m$", "n", t)
 
 
 def osm_keys(tags: dict) -> list[str]:
@@ -211,6 +238,19 @@ def _miteco_rows(csv_path: Path) -> dict[str, dict]:
     return out
 
 
+MANUAL_MATCHES = Path(__file__).with_name("miteco_osm_es.csv")
+
+
+def manual_matches(path: Path = MANUAL_MATCHES) -> dict[str, list[str]]:
+    """MITECO name -> OSM refs, checked by hand (place and basin), for names no rule can
+    match safely: homonyms in different basins ("Castro", Duero, and "Castro, El", Tajo),
+    or OSM names that only contain MITECO's ("Castrelo" = "Castrelo de Miño")."""
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8", newline="") as f:
+        return {r["miteco_name"]: r["osm_refs"].split() for r in csv.DictReader(f)}
+
+
 @dataclass
 class ImportReport:
     added_or_updated: list[str]
@@ -218,21 +258,76 @@ class ImportReport:
 
 
 def import_spain_reservoirs(db: SiteDB, miteco_csv: Path, osm_payload: dict,
-                            *, join_km: float = 25.0) -> ImportReport:
+                            *, join_km: float = 25.0,
+                            manual: dict[str, list[str]] | None = None) -> ImportReport:
     """One site per MITECO reservoir found in OpenStreetMap. OSM often splits a large
     reservoir into several polygons (one per arm or per province): the parts with the
-    same name within `join_km` of the largest are merged into one outline."""
+    same name within `join_km` of the largest are merged into one outline.
+
+    Matching, in order: the hand-checked list (`manual`, default `manual_matches()`), exact
+    name keys, then loose keys (see loose_key) for a single unused lake. An OSM lake never
+    goes to two MITECO names."""
     from shapely.geometry import mapping
     from shapely.ops import unary_union
 
     by_key: dict[str, list[OsmWater]] = {}
-    for w in osm_polygons(osm_payload):
+    by_loose: dict[str, list[OsmWater]] = {}
+    by_ref: dict[str, OsmWater] = {}
+    waters = osm_polygons(osm_payload)
+    for w in waters:
+        by_ref[w.ref] = w
+    for w in waters:
         for k in w.keys or (match_key(w.name),):
             by_key.setdefault(k, []).append(w)
+            by_loose.setdefault(loose_key(k), []).append(w)
+
+    rows = _miteco_rows(miteco_csv)
+    manual = manual_matches() if manual is None else manual
+    pinned = {n: [by_ref[r] for r in refs if r in by_ref]
+              for n, refs in manual.items() if n in rows}
+    pinned = {n: parts for n, parts in pinned.items() if parts}
+    taken = {w.ref for parts in pinned.values() for w in parts}
+    found: dict[str, list[OsmWater]] = {}
+    for name in sorted(set(rows) - set(pinned)):
+        parts = next((by_key[k] for k in miteco_keys(name) if k in by_key), None)
+        parts = [w for w in parts or [] if w.ref not in taken]
+        if parts:
+            found[name] = parts
+    # One OSM lake, several MITECO names: a dam replaced by a higher one keeps its old
+    # series ("Breña, La" 1988-2009 then "Breña II, La", same lake): the lake goes to the
+    # name reported last. Two names still reported are homonyms ("Pena" and "Peña, La",
+    # 100 km apart): neither gets it, the hand-checked list must say which lake is which.
+    claims: dict[str, list[str]] = {}
+    for name, parts in found.items():
+        for w in parts:
+            claims.setdefault(w.ref, []).append(name)
+    ambiguous: set[str] = set()
+    contested: set[str] = set()
+    for ref, names in claims.items():
+        if len(names) > 1:
+            latest = max(rows[n]["date"] for n in names)
+            winners = [n for n in names if rows[n]["date"] == latest]
+            if len(winners) > 1:  # homonyms: kept out of the loose pass below too
+                ambiguous |= set(names)
+                contested.add(ref)
+            for n in names:
+                if n not in winners or len(winners) > 1:
+                    found.pop(n, None)
+    found.update(pinned)
+    # Second chance with loose keys, only for a single lake (one OSM name, possibly split
+    # in parts) that no exactly matched reservoir already uses.
+    used = {w.ref for parts in found.values() for w in parts} | contested
+    for name in sorted(set(rows) - set(found) - ambiguous):
+        for k in miteco_keys(name):
+            parts = [w for w in by_loose.get(loose_key(k), []) if w.ref not in used]
+            if parts and len({match_key(w.name) for w in parts}) == 1:
+                found[name] = parts
+                used |= {w.ref for w in parts}
+                break
 
     done, unmatched = [], []
-    for name, row in sorted(_miteco_rows(miteco_csv).items()):
-        parts = next((by_key[k] for k in miteco_keys(name) if k in by_key), None)
+    for name, row in sorted(rows.items()):
+        parts = found.get(name)
         if not parts:
             unmatched.append(name)
             continue

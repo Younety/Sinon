@@ -11,6 +11,8 @@ from sinon.db import Observation, Site, SiteDB, default_path, slugify
 from sinon.db.importers import (
     display_name,
     import_spain_reservoirs,
+    loose_key,
+    manual_matches,
     match_key,
     miteco_keys,
     osm_keys,
@@ -108,6 +110,28 @@ def test_reservoir_names_match_between_miteco_and_osm():
                      "name:es": "Embalse de Ullíbarri-Gamboa"}) == ["ullibarri gamboa"]
     assert match_key("Pantà de Sau") == match_key("Encoro de Sau") == "sau"
     assert slugify("La Breña II") == "la-brena-ii"
+    # Galician and Catalan plural connectors, abbreviations without a dot, "A ó B" names.
+    assert match_key("Encoro das Portas") == match_key("Portas, Las") == "portas"
+    assert match_key("Pantà dels Guiamets") == "guiamets"
+    assert miteco_keys("Sta Uxia") == ["santa uxia"]
+    assert miteco_keys("San. Estevo") == ["santo estevo"]
+    assert {"tremp", "talarn"} <= set(miteco_keys("Tremp ó Talárn"))
+    assert miteco_keys("Breña II, La") == ["brena ii", "brena"]  # numeral dropped last
+
+
+def test_loose_key_folds_spelling_variants():
+    assert loose_key("riba roja") == loose_key("ribarroja")
+    assert loose_key("conde del guadalhorce") == loose_key("conde guadalhorce")
+    assert loose_key("ullivarri") == loose_key("ulibarri")
+    assert loose_key("torre de abraham") == loose_key("torre de abrahan")
+    assert loose_key("rio covo") == loose_key("riocobo")
+    assert loose_key("serena") != loose_key("sereno")
+
+
+def test_manual_matches_file_is_shipped_and_readable():
+    manual = manual_matches()
+    assert manual["Castro"] != manual["Castro, El"]  # homonyms in two basins
+    assert all(r.startswith(("way/", "relation/")) for refs in manual.values() for r in refs)
 
 
 def ring(coords):
@@ -145,6 +169,43 @@ def test_import_spain_reservoirs_merges_split_lakes(tmp_path):
         assert db.get("miteco:Serena, La").name == "La Serena"
         import_spain_reservoirs(db, csv_path, payload)
         assert db.count() == {"reservoir": 2}
+
+
+def _miteco_csv(path, rows):
+    with gzip.open(path, "wt", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "basin", "reservoir", "capacity_hm3", "volume_hm3", "hydro"])
+        w.writerows(rows)
+    return path
+
+
+def _lake(osm_id, name, west):
+    sq = [(west, 40.0), (west + 0.05, 40.0), (west + 0.05, 40.05), (west, 40.05), (west, 40.0)]
+    return {"type": "way", "id": osm_id, "tags": {"name": name}, "geometry": ring(sq)}
+
+
+def test_one_lake_never_goes_to_two_reservoirs(tmp_path):
+    csv_path = _miteco_csv(tmp_path / "m.csv.gz", [
+        # A dam replaced by a higher one: the old series stops, the lake is the new one's.
+        ["2009-12-22", "Guadalquivir", "Breña, La", "103", "50", "1"],
+        ["2025-01-08", "Guadalquivir", "Breña II, La", "823", "400", "1"],
+        # Homonyms still reported in two basins: neither gets a lake by name alone.
+        ["2025-01-08", "Duero", "Castro", "27", "10", "1"],
+        ["2025-01-08", "Tajo", "Castro, El", "8", "4", "1"],
+        # Loose spelling match.
+        ["2025-01-08", "Ebro", "Ribarroja", "210", "100", "1"],
+    ])
+    payload = {"elements": [_lake(1, "Embalse de la Breña", -5.0), _lake(2, "Embalse de Castro", -6.1),
+                            _lake(3, "Pantà de Riba-roja", 0.3)]}
+    with SiteDB() as db:
+        rep = import_spain_reservoirs(db, csv_path, payload, manual={})
+        assert sorted(rep.unmatched) == ["Breña, La", "Castro", "Castro, El"]
+        assert {s["source_ref"] for s in db.get("miteco:Breña II, La").sources} >= {"way/1"}
+        assert {s["source_ref"] for s in db.get("miteco:Ribarroja").sources} >= {"way/3"}
+        # The hand-checked list settles the homonyms.
+        rep = import_spain_reservoirs(db, csv_path, payload, manual={"Castro": ["way/2"]})
+        assert sorted(rep.unmatched) == ["Breña, La", "Castro, El"]
+        assert {s["source_ref"] for s in db.get("miteco:Castro").sources} >= {"way/2"}
 
 
 def test_series_values_are_saved_for_a_site():
@@ -265,6 +326,22 @@ def test_extensions_keep_the_imported_outline_as_base(tmp_path):
         assert st.base_aoi().shape.equals(Site("x", "lake", square(1, 40), "osm").to_aoi().shape)
         db.set_outline(sid, square(2, 40), "user", base=True)  # the user's own outline
         assert db.get(sid).base_aoi().shape.bounds[0] == 2
+
+
+def test_reimport_keeps_an_extended_outline_unless_the_import_changed(tmp_path):
+    with SiteDB() as db:
+        lake = Site("Lake", "lake", square(1, 40), "osm", attributes={"capacity": 5})
+        sid = db.upsert_site(lake, source="osm", source_ref="way/9")
+        db.set_outline(sid, square(1, 40, 0.2), "jrc_gsw_max_extent+osm+250m")
+        lake.attributes = {"capacity": 6}
+        db.upsert_site(lake, source="osm", source_ref="way/9")  # same OSM outline
+        st = db.get(sid)
+        assert st.geometry == square(1, 40, 0.2) and st.outline_source.startswith("jrc")
+        assert st.attributes["capacity"] == 6  # attributes still refreshed
+        db.upsert_site(Site("Lake", "lake", square(1, 40, 0.15), "osm"), source="osm",
+                       source_ref="way/9")  # OSM outline edited: start again from it
+        st = db.get(sid)
+        assert st.outline_source == "osm" and st.geometry == square(1, 40, 0.15)
 
 
 def test_version_1_database_gets_base_outlines(tmp_path):

@@ -145,7 +145,7 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   Results (2024–2025, OSM outline + 500 m buffer): Buendía n = 83, ρ 0.96, r 0.97 (10 m);
   La Serena n = 79, ρ 0.86, r 0.93 (40 m).
 - **v0.3 in progress** — site database. Done: SQLite DB, generic kinds, Spain import
-  (322 of 402 MITECO reservoirs matched in OSM after regional-name matching), `--site`
+  (359 of 402 MITECO reservoirs matched in OSM, see "Reservoir matching" below), `--site`
   everywhere, observations saved, JRC outlines, record-level edge check, single-world maps.
   JRC outlines checked (2026-12-03): Buendía max extent 40.5 km² → outline 80.7 km² (the
   "> 43 km²" expectation was wrong: JRC covers 1984–2020 and Buendía peaked at 891 hm³ in
@@ -158,11 +158,21 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   angles, self + cast shadows) is drafted on local branch `terrain-shadows`, not wired in:
   only worth it in mountains, with validation data there. Ask the author before resuming.
   **Next steps, in order:**
-  1. The 80 unmatched MITECO names (e.g. Alcalá del Río, Algeciras, Arenós, La Breña II,
-     El Carpio): check how OSM tags them; manual mapping file if needed.
-  2. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
+  1. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
      without re-importing; then oil terminals (OSM + Global Energy Monitor).
-  3. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
+  2. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
+- **Reservoir matching** (2026-12-03): manual list `src/sinon/db/miteco_osm_es.csv` first
+  (hand-checked by place and basin), then exact keys, then `loose_key` for a single unused
+  lake; one OSM lake never goes to two names (latest series wins; homonyms both reported =
+  neither, add them to the CSV). 43 still unmatched: mostly absent from the Overpass answer
+  (OSM name without "Embalse/Pantano…" prefix, e.g. La Loteta, Irueña, Villar del Rey,
+  Villalba de los Barros, Búrdalo; run-of-river dams like Alcalá del Río; "Sistema …"
+  groups of Pyrenean lakes), plus deliberate rejects: "Breña, La" (old dam under Breña II),
+  "Carpio, El" (Guadalquivir, not Castrejón-El Carpio on the Tajo), Cañón/Puente de
+  Santolea (two names, one OSM lake, unknown which). A targeted Overpass query for the big
+  ones timed out (case-insensitive regex over Spain is too heavy): if resumed, query exact
+  names. Stale site `la-brena-es` (old dam, no OSM source, copy of Breña II's outline)
+  left in the author's DB pending his decision.
 - Known oddity: a one-off rasterio `NotGeoreferencedWarning`. Located (2026-12-03): raised in
   `rasterio.features.geometry_mask` (`fetch._inside`, via `aoi_cloud_free_fraction`) in a
   worker thread; reproduced by `test_timeline_page_lists_every_kept_pass`, not when called
