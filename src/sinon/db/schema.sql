@@ -1,65 +1,94 @@
--- SinoN site database and cache (PostgreSQL + PostGIS)
-CREATE EXTENSION IF NOT EXISTS postgis;
+-- SinoN site database (SQLite). One file, no server: see sinon.db for where it lives.
+-- Geometries are GeoJSON text in EPSG:4326; each site also keeps its bounding box so that
+-- "sites in this area" is a plain indexed query, without a spatial extension.
 
-CREATE TABLE IF NOT EXISTS sites (
-    id            SERIAL PRIMARY KEY,
-    name          TEXT NOT NULL,
-    kind          TEXT NOT NULL,              -- oil_terminal, refinery, chokepoint, industrial_zone, port...
-    country       CHAR(2),
-    geom          GEOMETRY(MultiPolygon, 4326) NOT NULL,
-    operator      TEXT,
-    capacity      DOUBLE PRECISION,
-    capacity_unit TEXT,
-    source        TEXT NOT NULL,              -- osm, gem, ogim, manual
-    source_ref    TEXT,                       -- e.g. OSM way id, GEM project id
-    licence       TEXT NOT NULL,              -- ODbL-1.0, CC-BY-4.0...
-    -- Sites found by the agent stay unverified until checked by hand,
-    -- so one OSM mistake cannot silently pollute later reports.
-    verified      BOOLEAN NOT NULL DEFAULT FALSE,
-    added_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (source, source_ref)
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS sites_geom_idx ON sites USING GIST (geom);
 
--- Individual objects inside a site (each tank with its diameter), used by the SAR module.
+-- Anything that can be measured from space: a reservoir, an oil terminal, a data centre,
+-- a farming area, a mine... `kind` comes from sinon.db.kinds.KINDS; what differs between
+-- kinds (capacity, operator, commodity, status...) goes in `attributes` (JSON).
+CREATE TABLE IF NOT EXISTS sites (
+    id              INTEGER PRIMARY KEY,
+    slug            TEXT NOT NULL UNIQUE,       -- stable identifier used on the command line
+    name            TEXT NOT NULL,
+    kind            TEXT NOT NULL,
+    country         TEXT,                       -- ISO 3166-1 alpha-2, e.g. ES
+    region          TEXT,
+    lon             REAL NOT NULL,              -- representative point (inside the outline)
+    lat             REAL NOT NULL,
+    west            REAL NOT NULL,
+    south           REAL NOT NULL,
+    east            REAL NOT NULL,
+    north           REAL NOT NULL,
+    geometry        TEXT NOT NULL,              -- GeoJSON Polygon or MultiPolygon
+    outline_source  TEXT NOT NULL,              -- osm, jrc_gsw_max_extent, user, bbox...
+    area_km2        REAL,
+    attributes      TEXT NOT NULL DEFAULT '{}', -- JSON, keys documented in sinon.db.kinds
+    -- Sites found automatically stay unverified until checked by hand, so one wrong
+    -- OpenStreetMap object cannot silently pollute later reports.
+    verified        INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sites_kind_idx ON sites (kind);
+CREATE INDEX IF NOT EXISTS sites_country_idx ON sites (country);
+CREATE INDEX IF NOT EXISTS sites_bbox_idx ON sites (west, east, south, north);
+
+-- Where a site comes from; one site can be known to several sources (OSM way, MITECO
+-- reservoir name, Global Energy Monitor id...). The pair (source, source_ref) is unique,
+-- which keeps imports idempotent: importing twice updates instead of duplicating.
+CREATE TABLE IF NOT EXISTS site_sources (
+    site_id      INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    source       TEXT NOT NULL,
+    source_ref   TEXT NOT NULL,
+    licence      TEXT,
+    url          TEXT,
+    retrieved_at TEXT NOT NULL,
+    PRIMARY KEY (source, source_ref)
+);
+CREATE INDEX IF NOT EXISTS site_sources_site_idx ON site_sources (site_id);
+
+-- Free labels used to pick sites for a scenario: water, energy, finance, agriculture...
+CREATE TABLE IF NOT EXISTS site_tags (
+    site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    tag     TEXT NOT NULL,
+    PRIMARY KEY (site_id, tag)
+);
+
+-- Individual objects inside a site: each tank of a terminal with its diameter, each
+-- building of a data centre campus...
 CREATE TABLE IF NOT EXISTS site_objects (
-    id         SERIAL PRIMARY KEY,
+    id         INTEGER PRIMARY KEY,
     site_id    INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-    kind       TEXT NOT NULL,                 -- storage_tank, berth...
-    geom       GEOMETRY(Geometry, 4326) NOT NULL,
-    attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    kind       TEXT NOT NULL,
+    geometry   TEXT NOT NULL,
+    attributes TEXT NOT NULL DEFAULT '{}',
     source_ref TEXT
 );
-CREATE INDEX IF NOT EXISTS site_objects_geom_idx ON site_objects USING GIST (geom);
+CREATE INDEX IF NOT EXISTS site_objects_site_idx ON site_objects (site_id);
 
-CREATE TABLE IF NOT EXISTS scenes (
-    id           TEXT PRIMARY KEY,            -- Sentinel product id
-    sensor       TEXT NOT NULL,               -- S1, S2, S5P, VIIRS
-    acquired_at  TIMESTAMPTZ NOT NULL,
-    footprint    GEOMETRY(Polygon, 4326),
-    cloud_cover  DOUBLE PRECISION,
-    status       TEXT NOT NULL DEFAULT 'pending'  -- pending, processed, failed
-);
-
+-- Measured values: one row per site, metric, date, source and algorithm version. A new
+-- version of a method adds rows instead of overwriting, so old and new series are never
+-- mixed silently. Official reference values (e.g. MITECO volumes) use the same table with
+-- their own `source`.
 CREATE TABLE IF NOT EXISTS observations (
-    id                SERIAL PRIMARY KEY,
+    id                INTEGER PRIMARY KEY,
     site_id           INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-    signal            TEXT NOT NULL,          -- oil_fill_ratio, no2_column, vessel_count...
-    observed_at       DATE NOT NULL,
-    value             DOUBLE PRECISION NOT NULL,
-    uncertainty       DOUBLE PRECISION,
-    quality           TEXT,                   -- ok, partial_cover, cloudy...
-    scene_id          TEXT REFERENCES scenes(id),
-    -- Lets a series be recomputed when a module improves without mixing old and new values.
-    algorithm_version TEXT NOT NULL,
-    UNIQUE (site_id, signal, observed_at, algorithm_version)
+    metric            TEXT NOT NULL,            -- water_area, volume, built_up_area...
+    observed_on       TEXT NOT NULL,            -- YYYY-MM-DD
+    value             REAL NOT NULL,
+    unit              TEXT NOT NULL,            -- km2, hm3...
+    uncertainty       REAL,
+    quality           TEXT NOT NULL DEFAULT 'ok',  -- ok, outlier...
+    source            TEXT NOT NULL,            -- sinon, miteco...
+    algorithm_version TEXT NOT NULL,            -- SinoN version, or the source's own
+    method            TEXT NOT NULL DEFAULT '{}',  -- JSON: mask, pixel size, outline...
+    scene_ids         TEXT,
+    valid_fraction    REAL,
+    created_at        TEXT NOT NULL,
+    UNIQUE (site_id, metric, observed_on, source, algorithm_version)
 );
-
-CREATE TABLE IF NOT EXISTS reports (
-    id          SERIAL PRIMARY KEY,
-    query       TEXT NOT NULL,
-    plan        JSONB NOT NULL,
-    site_ids    INTEGER[] NOT NULL,
-    path        TEXT,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+CREATE INDEX IF NOT EXISTS observations_series_idx ON observations (site_id, metric, observed_on);

@@ -7,6 +7,8 @@ from sinon.config import settings
 def isolated_cache(tmp_path, monkeypatch):
     """Each test gets an empty cache, so cached answers never leak between tests."""
     monkeypatch.setattr(settings, "cache_dir", tmp_path / "cache")
+    # Same for the site database: never the user's real file.
+    monkeypatch.setattr(settings, "db_path", str(tmp_path / "sites.db"))
     return tmp_path / "cache"
 
 

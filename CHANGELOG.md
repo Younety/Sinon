@@ -1,8 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [Unreleased] — v0.3
 
 ### Added
+- Site database (SQLite, one file in the user data folder; `sinon db path`): sites of any
+  kind (`sinon sites kinds`: reservoirs, oil terminals, data centres, farmland, mines...),
+  outline, attributes, tags, sources, objects inside a site, and observations versioned by
+  algorithm. Imports are idempotent; verified sites are never overwritten.
+- `sinon sites import reservoirs-es`: every MITECO reservoir found in OpenStreetMap (one
+  Overpass request for Spain, cached 30 days), split OSM polygons merged into one outline.
+- `sinon sites list|show|add|outline|verify|export|import FILE`; `--site` on `fetch`,
+  `compare`, `series` and `validate`; series and validations of a site are saved with it.
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.
 - Docs: related work (Global Water Watch), scenario ideas (`docs/IDEAS.md`).

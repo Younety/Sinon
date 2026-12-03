@@ -12,6 +12,8 @@ app = typer.Typer(help="SinoN — macro indicators from open Earth-observation d
 sites_app = typer.Typer(help="Manage sites of interest.")
 app.add_typer(sites_app, name="sites")
 
+PLACE_HELP = "Name of a place, e.g. 'Lac de Serre-Ponçon' (OpenStreetMap / Nominatim)"
+
 
 @sites_app.command("discover")
 def sites_discover(
@@ -40,13 +42,260 @@ def sites_discover(
         typer.echo(f"{c.source_ref:<22} {c.lat:9.5f} {c.lon:10.5f}  {c.name}")
 
 
-def _resolve_aoi(bbox, aoi_file, place, place_index):
-    """Exactly one of --bbox, --aoi or --place defines the area of interest."""
+@sites_app.command("kinds")
+def sites_kinds() -> None:
+    """List the kinds of sites, what can be measured on each and their attributes."""
+    from sinon.db.kinds import COMMON_ATTRIBUTES, KINDS
+
+    for k in KINDS.values():
+        extra = f"  attributes: {', '.join(k.attributes)}" if k.attributes else ""
+        typer.echo(f"{k.name:<18} {k.description}")
+        typer.echo(f"{'':<18} metrics: {', '.join(k.metrics) or '-'}; "
+                   f"tags: {', '.join(k.tags) or '-'}{extra}")
+    typer.echo(f"\nAttributes any site can carry: {', '.join(COMMON_ATTRIBUTES)}")
+
+
+@sites_app.command("list")
+def sites_list(
+    text: str = typer.Argument(None, help="Part of the name, accents and case ignored"),
+    kind: str = typer.Option(None, help="See `sinon sites kinds`"),
+    country: str = typer.Option(None, help="ISO code, e.g. ES"),
+    tag: str = typer.Option(None, help="Scenario tag, e.g. water, energy"),
+    bbox: tuple[float, float, float, float] = typer.Option(
+        None, help="Only sites in this box: west south east north"),
+    limit: int = typer.Option(50),
+) -> None:
+    """Sites stored in the database."""
+    from sinon.db import SiteDB
+
+    with SiteDB() as db:
+        sites = db.search(text=text, kind=kind, country=country, tag=tag, bbox=bbox,
+                          limit=limit)
+        if not sites:
+            total = sum(db.count().values())
+            typer.echo("No site found." + ("" if total else
+                       " The database is empty: try `sinon sites import reservoirs-es`."))
+            return
+        for st in sites:
+            cap = st.attributes.get("capacity")
+            cap_txt = f"{cap:g} {st.attributes.get('capacity_unit', '')}" if cap else ""
+            typer.echo(f"{st.slug:<32} {st.kind:<14} {st.country or '':<3} "
+                       f"{st.area_km2:9.2f} km²  {cap_txt:<12} {st.name}")
+        if len(sites) == limit:
+            typer.echo(f"(first {limit}; --limit to see more)")
+
+
+@sites_app.command("show")
+def sites_show(key: str = typer.Argument(..., help="Slug, id or source:ref")) -> None:
+    """Everything known about one site: attributes, sources, stored observations."""
+    from sinon.db import SiteDB
+
+    st = _site(key)
+    typer.echo(f"{st.name}  [{st.slug}, id {st.id}]")
+    typer.echo(f"  kind {st.kind}, country {st.country or '-'}, "
+               f"{'verified' if st.verified else 'not verified'}")
+    typer.echo(f"  outline: {st.outline_source}, {st.area_km2:.2f} km²")
+    for k, v in st.attributes.items():
+        if v not in (None, ""):
+            typer.echo(f"  {k}: {v}")
+    typer.echo(f"  tags: {', '.join(st.tags) or '-'}")
+    for src in st.sources:
+        typer.echo(f"  source {src['source']}: {src['source_ref']}"
+                   f"{' (' + src['licence'] + ')' if src['licence'] else ''}")
+    with SiteDB() as db:
+        for row in db.observation_counts(st.id):
+            typer.echo(f"  observations {row['metric']} ({row['source']} "
+                       f"{row['algorithm_version']}): {row['n']} from {row['first']} "
+                       f"to {row['last']}")
+
+
+@sites_app.command("add")
+def sites_add(
+    name: str = typer.Option(...),
+    kind: str = typer.Option(..., help="See `sinon sites kinds`"),
+    bbox: tuple[float, float, float, float] = typer.Option(
+        None, help="west south east north, in degrees"),
+    aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the site"),
+    place: str = typer.Option(None, help=PLACE_HELP),
+    place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
+    country: str = typer.Option(None, help="ISO code, e.g. FR"),
+    attr: list[str] = typer.Option([], help="key=value, repeat for several (capacity=120)"),
+    tag: list[str] = typer.Option([], help="Scenario tag; repeat for several"),
+) -> None:
+    """Add a site by hand (checked by you, so marked verified)."""
+    from sinon.db import Site, SiteDB, slugify
+
+    aoi = _resolve_aoi(bbox, aoi_file, place, place_index)
+    attributes = {}
+    for item in attr:
+        k, _, v = item.partition("=")
+        try:
+            attributes[k.strip()] = float(v) if v.strip().replace(".", "", 1).isdigit() else v
+        except ValueError:
+            attributes[k.strip()] = v
+    outline = "user" if aoi_file else ("osm" if place else "bbox")
+    with SiteDB() as db:
+        site_id = db.upsert_site(
+            Site(name=name, kind=kind, geometry=aoi.geometry, outline_source=outline,
+                 country=country.upper() if country else None, attributes=attributes,
+                 tags=tag, verified=True),
+            source="user", source_ref=slugify(f"{name}-{country or ''}"))
+        st = db.get(site_id)
+    typer.echo(f"Saved: {st.slug} ({st.kind}, {st.area_km2:.2f} km²)")
+
+
+@sites_app.command("import")
+def sites_import(
+    what: str = typer.Argument(..., help="'reservoirs-es', or a GeoJSON file"),
+    kind: str = typer.Option(None, help="Kind for GeoJSON features without one"),
+    refresh: bool = typer.Option(False, help="Ignore cached downloads"),
+) -> None:
+    """Fill the database: Spanish reservoirs (MITECO names and capacities, OpenStreetMap
+    outlines), or any GeoJSON file (an export, outlines drawn on geojson.io...)."""
+    from sinon.db import SiteDB
+
+    if what == "reservoirs-es":
+        from sinon.db.importers import fetch_spain_reservoirs, import_spain_reservoirs
+        from sinon.reference.miteco import update
+
+        csv_path = update(Path("cache"), refresh=refresh)
+        typer.echo("OpenStreetMap: one request for every named reservoir in Spain "
+                   "(cached 30 days; can take a minute)...")
+        payload = fetch_spain_reservoirs(refresh=refresh)
+        with SiteDB() as db:
+            rep = import_spain_reservoirs(db, csv_path, payload)
+        typer.echo(f"{len(rep.added_or_updated)} reservoir(s) added or updated; "
+                   f"{len(rep.unmatched)} MITECO name(s) not found in OpenStreetMap"
+                   + (": " + ", ".join(rep.unmatched[:15]) + (" ..." if len(rep.unmatched) > 15
+                                                               else "")
+                      if rep.unmatched else ""))
+        typer.echo("© OpenStreetMap contributors (ODbL); MITECO Boletín Hidrológico.")
+        return
+    path = Path(what)
+    if not path.exists():
+        raise typer.BadParameter(f"{what!r}: neither 'reservoirs-es' nor an existing file")
+    with SiteDB() as db:
+        n = db.import_geojson(path, default_kind=kind)
+    typer.echo(f"{n} site(s) imported from {path}")
+
+
+@sites_app.command("export")
+def sites_export(
+    out: Path = typer.Argument(..., help="GeoJSON file to write"),
+    kind: str = typer.Option(None),
+    country: str = typer.Option(None),
+) -> None:
+    """Write sites (outline, attributes, sources) to a GeoJSON file."""
+    from sinon.db import SiteDB
+
+    with SiteDB() as db:
+        n = db.export_geojson(out, kind=kind, country=country)
+    typer.echo(f"{n} site(s) written to {out}. Sites from OpenStreetMap: ODbL, "
+               "© OpenStreetMap contributors.")
+
+
+@sites_app.command("verify")
+def sites_verify(key: str = typer.Argument(...),
+                 undo: bool = typer.Option(False, help="Mark as not verified")) -> None:
+    """Mark a site as checked by hand: later imports no longer change its outline."""
+    from sinon.db import SiteDB
+
+    st = _site(key)
+    with SiteDB() as db:
+        db.set_verified(st.id, not undo)
+    typer.echo(f"{st.slug}: {'not verified' if undo else 'verified'}")
+
+
+@sites_app.command("outline")
+def sites_outline(
+    key: str = typer.Argument(...),
+    aoi_file: Path = typer.Option(None, "--aoi", help="New outline (GeoJSON polygon)"),
+    buffer: float = typer.Option(0.0, help="Grow the current outline by this many metres"),
+) -> None:
+    """Replace a site's outline with a GeoJSON polygon, or grow it."""
+    from sinon.aoi import AOI
+    from sinon.db import SiteDB
+
+    st = _site(key)
+    if aoi_file:
+        geom, src = AOI.from_geojson(aoi_file).geometry, "user"
+    elif buffer > 0:
+        geom, src = st.to_aoi().buffered(buffer).geometry, f"{st.outline_source}+{buffer:g}m"
+    else:
+        raise typer.BadParameter("give --aoi or --buffer")
+    with SiteDB() as db:
+        db.set_outline(st.id, geom, src)
+        st = db.get(st.id)
+    typer.echo(f"{st.slug}: outline {st.outline_source}, {st.area_km2:.2f} km²")
+
+
+db_app = typer.Typer(help="Site database file.")
+app.add_typer(db_app, name="db")
+
+
+@db_app.command("path")
+def db_path() -> None:
+    """Where the database file is (SINON_DB_PATH to move it), and what it holds."""
+    from sinon.db import SiteDB
+
+    with SiteDB() as db:
+        counts = db.count()
+        typer.echo(str(db.path))
+    typer.echo(", ".join(f"{k}: {n}" for k, n in counts.items()) or "empty")
+
+
+def _site(key: str):
+    from sinon.db import SiteDB
+
+    with SiteDB() as db:
+        site = db.get(key)
+        if site is None:
+            hits = db.search(text=key, limit=5)
+            hint = ("; did you mean: " + ", ".join(h.slug for h in hits)) if hits else ""
+            raise typer.BadParameter(f"no site {key!r} in the database{hint}")
+        return site
+
+
+def _known_site(key: str):
+    """Site recorded under `key` ('source:ref'), or None; never an error."""
+    from sinon.db import SiteDB
+
+    with SiteDB() as db:
+        return db.get(key)
+
+
+def _store_series(site, points, mask: str, method: dict) -> int:
+    """Save a series' values in the database: observed and gap-filled area of each pass."""
+    from sinon import __version__
+    from sinon.db import Observation, SiteDB
+
+    rows = []
+    for p in points:
+        common = {"site_id": site.id, "observed_on": p.day, "unit": "km2", "source": "sinon",
+                  "algorithm_version": __version__, "scene_ids": p.scene_id,
+                  "valid_fraction": p.valid_fraction,
+                  "quality": "outlier" if p.outlier.get(mask) else "ok"}
+        rows.append(Observation(metric=f"{mask}_area",
+                                value=p.filled_km2.get(mask, p.areas_km2[mask]),
+                                method={**method, "mask": mask, "gaps": "filled"}, **common))
+        rows.append(Observation(metric=f"{mask}_area_observed", value=p.areas_km2[mask],
+                                method={**method, "mask": mask, "gaps": "none"}, **common))
+    with SiteDB() as db:
+        return db.add_observations(rows) // 2
+
+
+def _resolve_aoi(bbox, aoi_file, place, place_index, site=None):
+    """Exactly one of --bbox, --aoi, --place or --site defines the area of interest."""
     from sinon.aoi import AOI
 
-    given = [x is not None for x in (bbox, aoi_file, place)]
+    given = [x is not None for x in (bbox, aoi_file, place, site)]
     if sum(given) != 1:
-        raise typer.BadParameter("give exactly one of --bbox, --aoi or --place")
+        raise typer.BadParameter("give exactly one of --bbox, --aoi, --place or --site")
+    if site is not None:
+        s = _site(site)
+        typer.echo(f"Site: {s.name} ({s.kind}, outline from {s.outline_source}, "
+                   f"{s.area_km2:.1f} km²)")
+        return s.to_aoi()
     if bbox is not None:
         return AOI.from_bbox(BBox(*bbox))
     if aoi_file is not None:
@@ -67,7 +316,6 @@ def _resolve_aoi(bbox, aoi_file, place, place_index):
     return chosen.to_aoi()
 
 
-PLACE_HELP = "Name of a place, e.g. 'Lac de Serre-Ponçon' (OpenStreetMap / Nominatim)"
 
 
 scenes_app = typer.Typer(help="Search satellite scenes in open catalogues.")
@@ -109,6 +357,7 @@ def fetch(
     ),
     place: str = typer.Option(None, help=PLACE_HELP),
     place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
+    site: str = typer.Option(None, help="Site from the database (slug or id), see `sinon sites list`"),
     mask: list[str] = typer.Option(
         [], help="Mask(s) to compute; see `sinon masks`. Repeat for several."
     ),
@@ -129,7 +378,7 @@ def fetch(
     from sinon.data.fetch import coverage, fetch_clip, fetch_masks, pick_scene
     from sinon.report.maps import Overlay, make_map
 
-    aoi = _resolve_aoi(bbox, aoi_file, place, place_index)
+    aoi = _resolve_aoi(bbox, aoi_file, place, place_index, site)
     area = aoi.bbox
 
     be = (get_backend(backend, refresh=refresh) if backend
@@ -224,6 +473,7 @@ def compare(
     aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the area"),
     place: str = typer.Option(None, help=PLACE_HELP),
     place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
+    site: str = typer.Option(None, help="Site from the database (slug or id), see `sinon sites list`"),
     mask: list[str] = typer.Option(
         ["water"], help="Mask(s) to compare; see `sinon masks`. Repeat for several."
     ),
@@ -241,7 +491,7 @@ def compare(
     from sinon.data.fetch import Grid, _inside, fetch_clip, fetch_masks
     from sinon.report.maps import Overlay, make_compare_map
 
-    aoi = _resolve_aoi(bbox, aoi_file, place, place_index)
+    aoi = _resolve_aoi(bbox, aoi_file, place, place_index, site)
     be = (get_backend(backend, refresh=refresh) if backend
           else choose_backend(SENTINEL_2_L2A, refresh=refresh))
     clips_dir = cache_dir / "clips"
@@ -333,6 +583,7 @@ def series(
     aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the area"),
     place: str = typer.Option(None, help=PLACE_HELP),
     place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
+    site: str = typer.Option(None, help="Site from the database (slug or id), see `sinon sites list`"),
     mask: list[str] = typer.Option(
         ["water"], help="Mask(s) to measure; see `sinon masks`. Repeat for several."
     ),
@@ -366,7 +617,7 @@ def series(
     from sinon.analysis.series import build_series, plot, write_csv
     from sinon.data.backends import SENTINEL_2_L2A
 
-    aoi = _resolve_aoi(bbox, aoi_file, place, place_index)
+    aoi = _resolve_aoi(bbox, aoi_file, place, place_index, site)
     be = (get_backend(backend, refresh=refresh) if backend
           else choose_backend(SENTINEL_2_L2A, refresh=refresh))
 
@@ -392,6 +643,11 @@ def series(
         typer.echo("No usable pass: widen the period, or lower --min-clear.")
         raise typer.Exit(1)
 
+    if site:
+        stored = _site(site)
+        n = sum(_store_series(stored, points, m, {"command": "series", "resolution_m": res,
+                                                  "min_clear": min_clear}) for m in mask)
+        typer.echo(f"{n} observation(s) saved for site {stored.slug}")
     for m in mask:
         values = [p.filled_km2.get(m, p.areas_km2[m]) for p in points if not p.outlier.get(m)]
         n_out = sum(p.outlier.get(m, False) for p in points)
@@ -500,6 +756,7 @@ def validate(
         None, help="Override the place searched on OpenStreetMap (default: 'Embalse de <name>')"
     ),
     place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
+    site: str = typer.Option(None, help="Site from the database (slug or id), see `sinon sites list`"),
     aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the reservoir"),
     min_clear: float = typer.Option(0.7, help="Min visible share of the reservoir per pass"),
     buffer: float = typer.Option(
@@ -535,8 +792,12 @@ def validate(
     readings = data[name]
     typer.echo(f"Reference: {name} (MITECO, capacity {readings[-1].capacity_hm3:.0f} hm³)")
 
+    db_site = _site(site) if site else _known_site(f"miteco:{name}")
     if aoi_file:
         aoi = AOI.from_geojson(aoi_file)
+    elif db_site is not None and not place:
+        typer.echo(f"Outline: site {db_site.slug} from the database ({db_site.outline_source})")
+        aoi = db_site.to_aoi()
     else:
         query = place or f"Embalse de {name}"
         places = geocode(query, country="es")
@@ -570,6 +831,11 @@ def validate(
     _summarise_rejections(rejected)
     pairs = match(points, readings)
     sc = score(pairs)
+    if db_site is not None:
+        n = _store_series(db_site, points, "water", {"command": "validate", "buffer_m": buffer,
+                                                     "resolution_m": res,
+                                                     "min_clear": min_clear})
+        typer.echo(f"{n} observation(s) saved for site {db_site.slug}")
     if points:
         top = max(p.filled_km2.get("water", p.areas_km2.get("water", 0.0)) for p in points)
         if top >= 0.95 * aoi.area_km2:

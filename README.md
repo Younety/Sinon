@@ -121,13 +121,31 @@ its lower score comes from those dates.
 If the warning *"the water fills 97 % of the outline"* appears, the OpenStreetMap outline is
 smaller than the lake: grow it with `--buffer` (metres) or give your own `--aoi`.
 
-### Oil tanks and other sites
+### Sites of interest
+
+SinoN keeps a database of sites (reservoirs for now; oil terminals, data centres, farming
+areas, mines... as they are added), each with its outline, its attributes (capacity,
+operator, status...) and where it comes from. Measurements made on a site are saved with it.
 
 ```bash
-sinon sites discover --bbox 4.0 51.85 4.5 52.0 --kind oil_tank
+sinon sites import reservoirs-es     # every Spanish reservoir: MITECO names, OSM outlines
+sinon sites list buendia             # search by name; --kind, --country, --tag, --bbox
+sinon sites show buendia-es          # attributes, sources, saved measurements
+sinon series --site buendia-es --start 2025-01-01 --end 2025-12-31   # any command takes --site
+sinon sites kinds                    # kinds of sites and what can be measured on each
 ```
 
-Lists the sites mapped in OpenStreetMap inside an area; `fetch` draws them on the map.
+Add your own with `sinon sites add --name … --kind … --place …` (or `--aoi file.geojson`),
+fix an outline with `sinon sites outline SLUG --aoi …` or `--buffer 300`, and share sites
+with `sinon sites export` / `sinon sites import file.geojson`. `sinon validate` uses the
+reservoir's stored outline when there is one.
+
+The database is a single SQLite file in your user data folder (`sinon db path` shows where;
+`SINON_DB_PATH` moves it). Sites found automatically are marked unverified until you check
+them (`sinon sites verify SLUG`); a verified site is never changed by a later import.
+
+`sinon sites discover --bbox 4.0 51.85 4.5 52.0 --kind oil_tank` lists candidate sites mapped
+in OpenStreetMap inside an area; `fetch` draws them on the map.
 
 ## Cache and server usage
 
@@ -141,7 +159,7 @@ and slowed down when a server asks. Add `--refresh` to force fresh queries.
 | --- | --- |
 | v0.1 ✅ | Scene search, maps, polygon areas, masks, two-period comparison |
 | v0.2 ✅ | Place search, time series, validation against official data on two reservoirs |
-| v0.3 | Database of sites of interest (reservoirs, oil terminals) with their outlines |
+| v0.3 (in progress) | Database of sites of interest with their outlines, attributes, sources and measurements; Spanish reservoirs first |
 | v0.4 | AI agent: multi-year reports from a question in French or English |
 | v0.5 | Oil tank levels (Sentinel-1 radar) and NO₂ pollution (Sentinel-5P) |
 | v0.6 | Web interface: draw or search an area on a map |

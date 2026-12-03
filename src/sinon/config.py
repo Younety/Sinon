@@ -10,7 +10,7 @@ class Settings(BaseSettings):
 
     cdse_client_id: str = ""
     cdse_client_secret: str = ""
-    database_url: str = "postgresql://sinon:sinon@localhost:5432/sinon"
+    db_path: str = ""  # empty: the user's data folder, see sinon.db.default_path
     llm_provider: str = "ollama"
     llm_api_key: str = ""
     llm_model: str = ""

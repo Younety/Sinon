@@ -1,3 +1,5 @@
+# Not used yet: SinoN stores its sites in SQLite (see src/sinon/db). Kept for the
+# future shared server (PostgreSQL + PostGIS).
 services:
   db:
     image: postgis/postgis:16-3.4
