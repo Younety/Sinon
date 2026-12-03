@@ -49,6 +49,9 @@ class SeriesPoint:
     outlier: dict[str, bool] = field(default_factory=dict)
     frames: dict[str, Path] = field(default_factory=dict)  # mask image of each pass
     scenes: list = field(default_factory=list, repr=False)  # tiles of the pass
+    # Share of the outline's edge covered by the mask: a lake reaching its outline is
+    # bigger than the outline (record level, outline too tight) and its area is cut.
+    edge_contact: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,36 @@ def rescue(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: float,
             if add.any():
                 m.mask[add] = True
                 p.areas_km2[first.name] += float(add.sum()) * pixel_area_km2
+
+
+EDGE_CONTACT_LIMIT = 0.05  # rivers entering a lake touch a few % of its edge, no more
+
+
+def _edge_contact(point_results, aoi: AOI, grid) -> None:
+    """Share of the outline's edge pixels covered by each mask, per pass. In place."""
+    from sinon.data.fetch import _inside
+
+    if not point_results:
+        return
+    inside = _inside(aoi, grid)
+    core = inside.copy()
+    core[1:, :] &= inside[:-1, :]
+    core[:-1, :] &= inside[1:, :]
+    core[:, 1:] &= inside[:, :-1]
+    core[:, :-1] &= inside[:, 1:]
+    core[0, :] = core[-1, :] = False  # beyond the grid is outside the outline too
+    core[:, 0] = core[:, -1] = False
+    edge = inside & ~core
+    n_edge = max(int(edge.sum()), 1)
+    for p, results in point_results:
+        for r in results:
+            if r.name != "clouds" and r.mask is not None:
+                p.edge_contact[r.name] = float((r.mask & edge).sum()) / n_edge
+
+
+def touching_edge(points, mask: str, limit: float = EDGE_CONTACT_LIMIT) -> list:
+    """Passes where the mask covers more than `limit` of the outline's edge."""
+    return [p for p in points if p.edge_contact.get(mask, 0.0) > limit]
 
 
 def _paler(colour: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -255,9 +288,11 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
     kept.sort(key=lambda pr: pr[0].day)
     rejected.sort(key=lambda r: r.day)
 
-    pixel_area = Grid.for_bbox(aoi.bbox, res).pixel_area_km2
+    grid = Grid.for_bbox(aoi.bbox, res)
+    pixel_area = grid.pixel_area_km2
     rescue(kept, pixel_area)
     fill_gaps(kept, pixel_area)
+    _edge_contact(kept, aoi, grid)
     points = [p for p, _ in kept]
     for name in masks:
         flag_outliers(points, name)

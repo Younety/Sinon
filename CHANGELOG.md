@@ -14,6 +14,14 @@
 - Reservoir import matches more names: Catalan, Galician, Basque and Aragonese names
   (pantà, encoro, urtegia, ibón...), `name:es` and alternative names in OSM, and MITECO's
   compound names ("Agrio (Aznalcollar)", "Alsa - Mediajo", "Nª Sª de...").
+- Lake and reservoir outlines extended to their maximum water extent 1984–2020 (JRC Global
+  Surface Water, read from Planetary Computer): only the water pieces touching the lake,
+  islands filled, plus a 250 m margin; done automatically the first time a site is measured,
+  or with `sinon sites outline SLUG --jrc` / `--jrc --all`.
+- Record levels: series and validations check how much of the outline's edge the water
+  covers; above 5 % the outline is too small for that date, a warning names the dates and a
+  stored site's outline is grown by 500 m for the next run. Replaces the "97 % filled"
+  warning, which could not tell a full lake from a cut one.
 - Maps show a single copy of the world (no repeated continents, no panning past the edges).
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.

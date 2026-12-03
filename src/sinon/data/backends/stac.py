@@ -15,6 +15,7 @@ import httpx
 from sinon.cache import JsonCache, Throttle, polite_request, search_ttl
 from sinon.config import settings
 from sinon.data.backends.base import (
+    JRC_GSW,
     SENTINEL_1_GRD,
     SENTINEL_2_L2A,
     SENTINEL_5P_NO2,
@@ -103,7 +104,10 @@ class StacBackend(DataBackend):
                     id=feat["id"],
                     collection=collection,
                     backend=self.name,
-                    acquired_at=_parse_datetime(props["datetime"]),
+                    # Multi-year products (e.g. JRC GSW) give a range instead of a date.
+                    acquired_at=_parse_datetime(props.get("datetime")
+                                                or props.get("end_datetime")
+                                                or props["start_datetime"]),
                     bbox=tuple(feat["bbox"]) if feat.get("bbox") else None,
                     cloud_cover=props.get("eo:cloud_cover"),
                     assets={k: a["href"] for k, a in feat.get("assets", {}).items() if "href" in a},
@@ -143,6 +147,7 @@ class PlanetaryComputer(StacBackend):
             "sentinel-5p-l2-netcdf",
             cql2_filter={"op": "=", "args": [{"property": "s5p:product_name"}, "no2"]},
         ),
+        JRC_GSW: CollectionSpec("jrc-gsw"),
     }
 
     def __init__(self, client: httpx.Client | None = None, **kwargs) -> None:

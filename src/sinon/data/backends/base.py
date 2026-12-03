@@ -17,6 +17,8 @@ from sinon.data.overpass import BBox
 SENTINEL_1_GRD = "sentinel-1-grd"
 SENTINEL_2_L2A = "sentinel-2-l2a"
 SENTINEL_5P_NO2 = "sentinel-5p-no2"
+# Not imagery but a reference layer: where water was seen between 1984 and 2020 (Landsat).
+JRC_GSW = "jrc-gsw"
 CANONICAL_COLLECTIONS = (SENTINEL_1_GRD, SENTINEL_2_L2A, SENTINEL_5P_NO2)
 
 

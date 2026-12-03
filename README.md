@@ -140,6 +140,14 @@ fix an outline with `sinon sites outline SLUG --aoi …` or `--buffer 300`, and 
 with `sinon sites export` / `sinon sites import file.geojson`. `sinon validate` uses the
 reservoir's stored outline when there is one.
 
+Lakes and reservoirs get an outline that covers every level they have reached: the
+first time one is measured, its OpenStreetMap outline is extended to the maximum water
+extent seen by Landsat between 1984 and 2020 (JRC Global Surface Water), islands included,
+plus a 250 m margin (`sinon sites outline SLUG --jrc`, or `--jrc --all` for every
+reservoir at once). If the water still reaches the edge of the outline on some date (a
+record level), SinoN says so, grows the stored outline by 500 m and asks you to run the
+command again.
+
 The database is a single SQLite file in your user data folder (`sinon db path` shows where;
 `SINON_DB_PATH` moves it). Sites found automatically are marked unverified until you check
 them (`sinon sites verify SLUG`); a verified site is never changed by a later import.

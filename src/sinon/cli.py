@@ -208,25 +208,106 @@ def sites_verify(key: str = typer.Argument(...),
 
 @sites_app.command("outline")
 def sites_outline(
-    key: str = typer.Argument(...),
+    key: str = typer.Argument(None, help="Slug, id or source:ref (or --all)"),
     aoi_file: Path = typer.Option(None, "--aoi", help="New outline (GeoJSON polygon)"),
     buffer: float = typer.Option(0.0, help="Grow the current outline by this many metres"),
+    jrc: bool = typer.Option(False, "--jrc", help="Water bodies: extend the outline to every "
+                             "level seen since 1984 (JRC Global Surface Water) plus --margin"),
+    margin: float = typer.Option(250.0, help="With --jrc: metres added around the maximum"),
+    all_osm: bool = typer.Option(False, "--all", help="With --jrc: every reservoir and lake "
+                                 "whose outline still comes from OpenStreetMap alone"),
 ) -> None:
-    """Replace a site's outline with a GeoJSON polygon, or grow it."""
+    """Replace a site's outline: a GeoJSON polygon, a margin, or its maximum water extent."""
     from sinon.aoi import AOI
     from sinon.db import SiteDB
 
+    if all_osm:
+        if not jrc:
+            raise typer.BadParameter("--all goes with --jrc")
+        with SiteDB() as db:
+            todo = [st for kind in ("reservoir", "lake")
+                    for st in db.search(kind=kind, limit=10**6) if st.outline_source == "osm"]
+        typer.echo(f"{len(todo)} site(s) to extend; one small read per site...")
+        for i, st in enumerate(todo, 1):
+            try:
+                _jrc_outline(st, margin, quiet=True)
+            except (LookupError, ValueError, OSError) as exc:
+                typer.echo(f"  {st.slug}: skipped ({exc})", err=True)
+            if i % 20 == 0 or i == len(todo):
+                typer.echo(f"  {i}/{len(todo)}")
+        return
+    if key is None:
+        raise typer.BadParameter("give a site, or --jrc --all")
     st = _site(key)
+    if jrc:
+        _jrc_outline(st, margin)
+        return
     if aoi_file:
         geom, src = AOI.from_geojson(aoi_file).geometry, "user"
     elif buffer > 0:
         geom, src = st.to_aoi().buffered(buffer).geometry, f"{st.outline_source}+{buffer:g}m"
     else:
-        raise typer.BadParameter("give --aoi or --buffer")
+        raise typer.BadParameter("give --aoi, --buffer or --jrc")
     with SiteDB() as db:
         db.set_outline(st.id, geom, src)
         st = db.get(st.id)
     typer.echo(f"{st.slug}: outline {st.outline_source}, {st.area_km2:.2f} km²")
+
+
+WATER_KINDS = ("reservoir", "lake")
+
+
+def _jrc_outline(st, margin: float = 250.0, quiet: bool = False):
+    """Extend a water body's outline to its maximum extent (JRC) and save it."""
+    from sinon.db import SiteDB
+    from sinon.db.outlines import lake_outline
+
+    res = lake_outline(st.to_aoi(), margin_m=margin)
+    with SiteDB() as db:
+        db.set_outline(st.id, res.geometry, res.source)
+        db.set_attributes(st.id, {"max_water_extent_km2_1984_2020": round(res.jrc_area_km2, 2)})
+        st = db.get(st.id)
+    if not quiet:
+        typer.echo(f"{st.slug}: outline from OSM extended to the maximum water extent "
+                   f"1984-2020 ({res.jrc_area_km2:.1f} km², JRC Global Surface Water) "
+                   f"+ {margin:g} m = {st.area_km2:.1f} km²")
+    return st
+
+
+def _auto_jrc(st):
+    """A water body still outlined by OSM alone gets its maximum extent first (once)."""
+    if st.kind not in WATER_KINDS or st.outline_source != "osm":
+        return st
+    try:
+        return _jrc_outline(st)
+    except (LookupError, ValueError, OSError) as exc:
+        typer.echo(f"Maximum water extent unavailable ({exc}); keeping the OSM outline.",
+                   err=True)
+        return st
+
+
+def _check_edge(points, mask: str, db_site) -> None:
+    """Warn when the water reaches the outline (record level or outline too tight); for a
+    stored site, grow its outline so the next run measures the whole lake."""
+    from sinon.analysis.series import touching_edge
+
+    hits = touching_edge(points, mask)
+    if not hits:
+        return
+    worst = max(hits, key=lambda p: p.edge_contact[mask])
+    typer.echo(f"Warning: on {len(hits)} pass(es) the {mask} reaches the outline's edge "
+               f"(up to {worst.edge_contact[mask]:.0%} of it, {worst.day}): the lake is larger "
+               "than its outline there, so those areas are underestimated.", err=True)
+    if db_site is not None:
+        from sinon.db import SiteDB
+
+        with SiteDB() as db:
+            grown = db_site.to_aoi().buffered(500)
+            db.set_outline(db_site.id, grown.geometry, f"{db_site.outline_source}+500m")
+        typer.echo(f"  Outline of {db_site.slug} grown by 500 m and saved: run the command "
+                   "again to measure those dates in full.", err=True)
+    else:
+        typer.echo("  Retry with --buffer 500 or a wider --aoi.", err=True)
 
 
 db_app = typer.Typer(help="Site database file.")
@@ -292,7 +373,7 @@ def _resolve_aoi(bbox, aoi_file, place, place_index, site=None):
     if sum(given) != 1:
         raise typer.BadParameter("give exactly one of --bbox, --aoi, --place or --site")
     if site is not None:
-        s = _site(site)
+        s = _auto_jrc(_site(site))
         typer.echo(f"Site: {s.name} ({s.kind}, outline from {s.outline_source}, "
                    f"{s.area_km2:.1f} km²)")
         return s.to_aoi()
@@ -643,6 +724,8 @@ def series(
         typer.echo("No usable pass: widen the period, or lower --min-clear.")
         raise typer.Exit(1)
 
+    if "water" in mask:
+        _check_edge(points, "water", _site(site) if site else None)
     if site:
         stored = _site(site)
         n = sum(_store_series(stored, points, m, {"command": "series", "resolution_m": res,
@@ -796,6 +879,8 @@ def validate(
     if aoi_file:
         aoi = AOI.from_geojson(aoi_file)
     elif db_site is not None and not place:
+        if db_site.outline_source == "osm":
+            db_site = _auto_jrc(db_site)
         typer.echo(f"Outline: site {db_site.slug} from the database ({db_site.outline_source})")
         aoi = db_site.to_aoi()
     else:
@@ -836,12 +921,7 @@ def validate(
                                                      "resolution_m": res,
                                                      "min_clear": min_clear})
         typer.echo(f"{n} observation(s) saved for site {db_site.slug}")
-    if points:
-        top = max(p.filled_km2.get("water", p.areas_km2.get("water", 0.0)) for p in points)
-        if top >= 0.95 * aoi.area_km2:
-            typer.echo(f"Warning: the water fills {top / aoi.area_km2:.0%} of the outline at its "
-                       "highest: the outline probably cuts off part of the lake, so high levels "
-                       "are flattened. Retry with --buffer 300 or a wider --aoi.", err=True)
+    _check_edge(points, "water", db_site)
     typer.echo(f"{len(points)} passes kept, {len(rejected)} rejected, {sc.n} matched with an "
                f"official reading (≤ 4 days apart)")
     typer.echo(f"Spearman ρ = {sc.spearman:.3f}   Pearson r = {sc.pearson:.3f}")

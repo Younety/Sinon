@@ -164,3 +164,60 @@ def test_series_values_are_saved_for_a_site():
         observed = db.observations(sid, "water_area_observed")
     assert [o.value for o in filled] == [11.0, 3.0] and [o.value for o in observed] == [10.0, 3.0]
     assert filled[1].quality == "outlier" and filled[0].method["resolution_m"] == 10
+
+
+def test_lake_outline_covers_max_extent_but_not_nearby_ponds():
+    import numpy as np
+    from shapely.geometry import shape
+
+    from sinon.aoi import AOI
+    from sinon.data.fetch import Grid
+    from sinon.data.overpass import BBox
+    from sinon.db.outlines import lake_outline
+
+    grid = Grid.for_bbox(BBox(-3.0, 40.0, -2.8, 40.15), 30.0)
+    water = np.zeros((grid.height, grid.width), dtype=bool)
+    h, w = water.shape
+    water[h // 4: 3 * h // 4, w // 5: 3 * w // 5] = True  # lake at its record level
+    water[h // 2 - 5: h // 2 + 5, w // 3: w // 3 + 10] = False  # island: never water
+    water[10:20, -20:-10] = True  # a pond nearby, not connected
+    # OSM traced the lake at a low level: a small polygon inside the maximum extent.
+    osm = AOI(square(-2.95, 40.06, 0.03), "Embalse")
+    res = lake_outline(osm, margin_m=250, extent=(water, grid))
+    outline = shape(res.geometry)
+    assert outline.contains(shape(osm.geometry))
+    lon_pond = grid.west + (w - 15) * (grid.east - grid.west) / w
+    lat_pond = grid.north - 15 * (grid.north - grid.south) / h
+    from shapely.geometry import Point
+
+    assert not outline.contains(Point(lon_pond, lat_pond))  # pond left out
+    assert outline.geom_type == "Polygon" and not list(outline.interiors)  # island filled
+    assert res.area_km2 > res.jrc_area_km2 > AOI(osm.geometry).area_km2
+    assert res.source == "jrc_gsw_max_extent+osm+250m"
+
+
+def test_edge_contact_flags_a_lake_larger_than_its_outline():
+    import numpy as np
+
+    from sinon.analysis.series import SeriesPoint, _edge_contact, touching_edge
+    from sinon.aoi import AOI
+    from sinon.data.fetch import Grid, MaskResult
+    from sinon.data.overpass import BBox
+
+    aoi = AOI.from_bbox(BBox(4.30, 51.90, 4.32, 51.91))
+    grid = Grid.for_bbox(aoi.bbox, 10.0)
+    shape_ = (grid.height, grid.width)
+    inner = np.zeros(shape_, bool)
+    inner[5:-5, 5:-5] = True  # lake well inside its outline
+    full = np.ones(shape_, bool)  # record level: water up to the edge everywhere
+
+    def pr(day, mask):
+        return (SeriesPoint(date(2025, 1, day), "s", 0, 1.0, {"water": 1.0}),
+                [MaskResult("water", None, 0, 1, grid.bounds, mask=mask, valid=full)])
+
+    pairs = [pr(1, inner), pr(2, full)]
+    _edge_contact(pairs, aoi, grid)
+    points = [p for p, _ in pairs]
+    assert points[0].edge_contact["water"] == 0.0
+    assert points[1].edge_contact["water"] > 0.9
+    assert touching_edge(points, "water") == [points[1]]
