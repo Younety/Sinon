@@ -25,7 +25,7 @@ from pathlib import Path
 
 from sinon.db.kinds import COMMON_ATTRIBUTES, check_kind
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def default_path() -> Path:
@@ -62,11 +62,24 @@ class Site:
     id: int | None = None
     area_km2: float | None = None
     sources: list[dict] = field(default_factory=list)
+    base_geometry: dict | None = None  # outline before automatic extensions
+    max_extent_geometry: dict | None = None  # water bodies: JRC maximum extent, no margin
 
     def to_aoi(self):
         from sinon.aoi import AOI
 
         return AOI(self.geometry, self.name)
+
+    def base_aoi(self):
+        """The outline as imported or drawn (the current one if none was kept)."""
+        from sinon.aoi import AOI
+
+        return AOI(self.base_geometry or self.geometry, self.name)
+
+    def max_extent_aoi(self):
+        from sinon.aoi import AOI
+
+        return AOI(self.max_extent_geometry, self.name) if self.max_extent_geometry else None
 
     def to_feature(self) -> dict:
         return {"type": "Feature", "geometry": self.geometry, "properties": {
@@ -115,6 +128,16 @@ class SiteDB:
         schema = resources.files("sinon.db").joinpath("schema.sql").read_text(encoding="utf-8")
         with self.con:
             self.con.executescript(schema)
+            cols = {r["name"] for r in self.con.execute("PRAGMA table_info(sites)")}
+            if "max_extent_geometry" not in cols:
+                self.con.execute("ALTER TABLE sites ADD COLUMN max_extent_geometry TEXT")
+            if "base_geometry" not in cols:  # database made by version 1 of the schema
+                self.con.execute("ALTER TABLE sites ADD COLUMN base_geometry TEXT")
+                # Only outlines still as imported are known to be the base.
+                self.con.execute("UPDATE sites SET base_geometry=geometry "
+                                 "WHERE outline_source IN ('osm', 'user', 'bbox')")
+                self.con.execute("UPDATE meta SET value=? WHERE key='schema_version'",
+                                 (str(SCHEMA_VERSION),))
             self.con.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
                              (str(SCHEMA_VERSION),))
 
@@ -148,22 +171,24 @@ class SiteDB:
                 if not current["verified"]:
                     self.con.execute(
                         "UPDATE sites SET name=?, kind=?, country=?, region=?, lon=?, lat=?, "
-                        "west=?, south=?, east=?, north=?, geometry=?, outline_source=?, "
-                        "area_km2=?, attributes=json_patch(attributes, ?), updated_at=? "
-                        "WHERE id=?",
+                        "west=?, south=?, east=?, north=?, geometry=?, base_geometry=?, "
+                        "outline_source=?, area_km2=?, attributes=json_patch(attributes, ?), "
+                        "updated_at=? WHERE id=?",
                         (site.name, site.kind, site.country, site.region, point.x, point.y,
-                         w, s, e, n, json.dumps(mapping(geom)), site.outline_source, area,
-                         json.dumps(site.attributes), now, site_id))
+                         w, s, e, n, json.dumps(mapping(geom)), json.dumps(mapping(geom)),
+                         site.outline_source, area, json.dumps(site.attributes), now, site_id))
             else:
                 slug = self._free_slug(site.slug or slugify(
                     f"{site.name}-{site.country}" if site.country else site.name))
                 cur = self.con.execute(
                     "INSERT INTO sites (slug, name, kind, country, region, lon, lat, west, "
-                    "south, east, north, geometry, outline_source, area_km2, attributes, "
-                    "verified, created_at, updated_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "south, east, north, geometry, base_geometry, outline_source, area_km2, "
+                    "attributes, verified, created_at, updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (slug, site.name, site.kind, site.country, site.region, point.x, point.y,
-                     w, s, e, n, json.dumps(mapping(geom)), site.outline_source, area,
+                     w, s, e, n, json.dumps(mapping(geom)),
+                     json.dumps(mapping(shape(site.base_geometry or site.geometry))),
+                     site.outline_source, area,
                      json.dumps(site.attributes), int(site.verified), now, now))
                 site_id = cur.lastrowid
             self.con.execute(
@@ -192,7 +217,10 @@ class SiteDB:
             slug, i = f"{base}-{i}", i + 1
         return slug
 
-    def set_outline(self, site_id: int, geometry: dict, outline_source: str) -> None:
+    def set_outline(self, site_id: int, geometry: dict, outline_source: str, *,
+                    base: bool = False, max_extent: dict | None = None) -> None:
+        """`base`: the new outline is also the one later extensions start from (a user's
+        own outline, a fresh import), not an extension of it."""
         from shapely.geometry import mapping, shape
 
         from sinon.aoi import AOI
@@ -206,6 +234,12 @@ class SiteDB:
                 "west=?, south=?, east=?, north=?, updated_at=? WHERE id=?",
                 (json.dumps(mapping(geom)), outline_source, AOI(mapping(geom)).area_km2,
                  point.x, point.y, w, s, e, n, _now(), site_id))
+            if base:
+                self.con.execute("UPDATE sites SET base_geometry=geometry WHERE id=?",
+                                 (site_id,))
+            if max_extent is not None:
+                self.con.execute("UPDATE sites SET max_extent_geometry=? WHERE id=?",
+                                 (json.dumps(max_extent), site_id))
 
     def set_verified(self, site_id: int, verified: bool = True) -> None:
         with self.con:
@@ -233,7 +267,11 @@ class SiteDB:
                     outline_source=row["outline_source"], country=row["country"],
                     region=row["region"], attributes=json.loads(row["attributes"]), tags=tags,
                     verified=bool(row["verified"]), slug=row["slug"], id=sid,
-                    area_km2=row["area_km2"], sources=sources)
+                    area_km2=row["area_km2"], sources=sources,
+                    base_geometry=json.loads(row["base_geometry"]) if row["base_geometry"]
+                    else None,
+                    max_extent_geometry=json.loads(row["max_extent_geometry"])
+                    if row["max_extent_geometry"] else None)
 
     def get(self, key: int | str) -> Site | None:
         """By id, slug, or (source, ref) written 'source:ref'."""

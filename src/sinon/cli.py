@@ -243,13 +243,14 @@ def sites_outline(
         _jrc_outline(st, margin)
         return
     if aoi_file:
-        geom, src = AOI.from_geojson(aoi_file).geometry, "user"
+        geom, src, base = AOI.from_geojson(aoi_file).geometry, "user", True
     elif buffer > 0:
         geom, src = st.to_aoi().buffered(buffer).geometry, f"{st.outline_source}+{buffer:g}m"
+        base = False
     else:
         raise typer.BadParameter("give --aoi, --buffer or --jrc")
     with SiteDB() as db:
-        db.set_outline(st.id, geom, src)
+        db.set_outline(st.id, geom, src, base=base)
         st = db.get(st.id)
     typer.echo(f"{st.slug}: outline {st.outline_source}, {st.area_km2:.2f} km²")
 
@@ -262,9 +263,11 @@ def _jrc_outline(st, margin: float = 250.0, quiet: bool = False):
     from sinon.db import SiteDB
     from sinon.db.outlines import lake_outline
 
-    res = lake_outline(st.to_aoi(), margin_m=margin)
+    # From the outline as imported, not the current one: running this twice must give the
+    # same outline, not one grown by the margin each time.
+    res = lake_outline(st.base_aoi(), margin_m=margin)
     with SiteDB() as db:
-        db.set_outline(st.id, res.geometry, res.source)
+        db.set_outline(st.id, res.geometry, res.source, max_extent=res.jrc_geometry)
         db.set_attributes(st.id, {"max_water_extent_km2_1984_2020": round(res.jrc_area_km2, 2)})
         st = db.get(st.id)
     if not quiet:
@@ -286,12 +289,30 @@ def _auto_jrc(st):
         return st
 
 
-def _check_edge(points, mask: str, db_site) -> None:
-    """Warn when the water reaches the outline (record level or outline too tight); for a
-    stored site, grow its outline so the next run measures the whole lake."""
-    from sinon.analysis.series import touching_edge
+def _max_extent(db_site):
+    """(geometry as AOI or None, area km² or None) of a site's JRC maximum extent."""
+    if db_site is None:
+        return None, None
+    return db_site.max_extent_aoi(), db_site.attributes.get("max_water_extent_km2_1984_2020")
 
-    hits = touching_edge(points, mask)
+
+def _check_edge(points, mask: str, db_site) -> None:
+    """Warn when the water reaches the outline. A record level (see
+    series.record_levels) grows a stored site's outline so the next run measures the whole
+    lake; other passes touching the edge (terrain shadows, wet fields) are only marked
+    doubtful, and the outline is left alone."""
+    from sinon.analysis.series import record_levels
+
+    _, extent_km2 = _max_extent(db_site)
+    hits, doubtful = record_levels(points, mask, extent_km2)
+    for p in doubtful:
+        p.doubtful[mask] = True
+    if doubtful:
+        typer.echo(f"Doubtful: on {len(doubtful)} pass(es) the {mask} reaches the outline's "
+                   f"edge while the lake is not near its maximum extent "
+                   f"({', '.join(str(p.day) for p in doubtful[:8])}"
+                   f"{' ...' if len(doubtful) > 8 else ''}): probably shadows or wet ground, "
+                   "not lake; marked doubtful, outline unchanged.", err=True)
     if not hits:
         return
     worst = max(hits, key=lambda p: p.edge_contact[mask])
@@ -355,7 +376,8 @@ def _store_series(site, points, mask: str, method: dict) -> int:
         common = {"site_id": site.id, "observed_on": p.day, "unit": "km2", "source": "sinon",
                   "algorithm_version": __version__, "scene_ids": p.scene_id,
                   "valid_fraction": p.valid_fraction,
-                  "quality": "outlier" if p.outlier.get(mask) else "ok"}
+                  "quality": "outlier" if p.outlier.get(mask)
+                  else "doubtful" if p.doubtful.get(mask) else "ok"}
         rows.append(Observation(metric=f"{mask}_area",
                                 value=p.filled_km2.get(mask, p.areas_km2[mask]),
                                 method={**method, "mask": mask, "gaps": "filled"}, **common))
@@ -585,7 +607,7 @@ def compare(
         results = fetch_masks(scene, be, aoi, mask, clips_dir, refresh=refresh)
         sides[key] = (scene, clip, results)
 
-    grid = Grid.for_bbox(aoi.bbox)
+    grid = Grid.snapped(aoi.bbox)  # the grid fetch_masks used
     inside_count = int(_inside(aoi, grid).sum())
     (sa, ca, ra), (sb, cb, rb) = sides["A"], sides["B"]
     da, db = f"{sa.acquired_at:%Y-%m-%d}", f"{sb.acquired_at:%Y-%m-%d}"
@@ -715,7 +737,8 @@ def series(
     points, rejected, truncated = build_series(
         be, aoi, start.date(), end.date(), mask, cache_dir / "clips", max_cloud=max_cloud,
         min_valid=min_clear, max_scenes=max_scenes, refresh=refresh,
-        workers=min(max(workers, 1), 8), progress=progress, resolution_m=res)
+        workers=min(max(workers, 1), 8), progress=progress, resolution_m=res,
+        max_extent=_max_extent(_site(site) if site else None)[0])
     if truncated:
         typer.echo(f"The catalogue returned {max_scenes} scenes: older passes may be missing. "
                    "Shorten the period or raise --max-scenes.", err=True)
@@ -768,7 +791,7 @@ def series(
         from sinon.report.timeline import make_timeline
 
         typer.echo("Timeline: downloading a small photo of each kept pass...")
-        page = make_timeline(points, mask[0], aoi, Grid.for_bbox(aoi.bbox).bounds, out_dir,
+        page = make_timeline(points, mask[0], aoi, Grid.snapped(aoi.bbox).bounds, out_dir,
                              stem, f"SinoN — {short_name} — {mask[0]}", backend=be,
                              cache_dir=cache_dir / "clips", workers=min(max(workers, 1), 8))
     typer.echo(f"CSV   : {csv_path}\nChart : {png_path or '-'}\n"
@@ -910,18 +933,18 @@ def validate(
     points, rejected, truncated = build_series(
         be, aoi, start.date(), end.date(), ["water"], cache_dir / "clips", min_valid=min_clear,
         max_scenes=max_scenes, workers=min(max(workers, 1), 8), progress=progress,
-        resolution_m=res)
+        resolution_m=res, max_extent=_max_extent(db_site)[0])
     if truncated:
         typer.echo("Catalogue limit reached: shorten the period or raise --max-scenes.", err=True)
     _summarise_rejections(rejected)
     pairs = match(points, readings)
     sc = score(pairs)
+    _check_edge(points, "water", db_site)  # first: it marks doubtful passes before saving
     if db_site is not None:
         n = _store_series(db_site, points, "water", {"command": "validate", "buffer_m": buffer,
                                                      "resolution_m": res,
                                                      "min_clear": min_clear})
         typer.echo(f"{n} observation(s) saved for site {db_site.slug}")
-    _check_edge(points, "water", db_site)
     typer.echo(f"{len(points)} passes kept, {len(rejected)} rejected, {sc.n} matched with an "
                f"official reading (≤ 4 days apart)")
     typer.echo(f"Spearman ρ = {sc.spearman:.3f}   Pearson r = {sc.pearson:.3f}")
@@ -950,7 +973,7 @@ def validate(
         from sinon.report.timeline import make_timeline
 
         typer.echo("Timeline: downloading a small photo of each kept pass...")
-        page = make_timeline(points, "water", aoi, Grid.for_bbox(aoi.bbox).bounds, out_dir,
+        page = make_timeline(points, "water", aoi, Grid.snapped(aoi.bbox).bounds, out_dir,
                              stem, f"SinoN — {name} — water", backend=be,
                              cache_dir=cache_dir / "clips", workers=min(max(workers, 1), 8))
     typer.echo(f"Chart : {png or '-'}\nJSON  : {out_dir / (stem + '.json')}\n"

@@ -97,7 +97,7 @@ the tiles of the same pass are merged.
 
 ```bash
 sinon reference search "Buendía"
-sinon validate --reservoir "Buendía" --start 2024-01-01 --end 2025-12-31 --buffer 500
+sinon validate --reservoir "Buendía" --start 2024-01-01 --end 2025-12-31
 ```
 
 Compares the satellite water area of a Spanish reservoir with its official weekly stored volume
@@ -106,20 +106,27 @@ automatically. Output: an overlay chart, a scatter plot and two correlation scor
 the main score because area and volume are not proportional, and Pearson).
 
 Results so far (2024–2025, satellite water area vs. official stored volume, one point per
-usable pass matched to the closest weekly reading):
+usable pass matched to the closest weekly reading, at most 4 days apart):
 
-| Reservoir | Capacity | Volume range | Pixel | Matched dates | Spearman ρ | Pearson r |
-| --- | --- | --- | --- | --- | --- | --- |
-| Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | 10 m | 83 | 0.96 | 0.97 |
-| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | 40 m | 79 | 0.86 | 0.93 |
+| Reservoir | Capacity | Volume range | Outline | Pixel | Matched dates | Spearman ρ | Pearson r |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | JRC max extent + 250 m (80.7 km²) | 20 m | 84 | 0.96 | 0.96 |
+| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | JRC max extent + 250 m (292.7 km²) | 40 m | 75 | 0.87 | 0.94 |
 
-Outline: OpenStreetMap, grown by 500 m. On Buendía, 10, 20 and 40 m pixels give the same
-Spearman score; at 40 m the largest area is about 2.5 % lower (narrow arms are lost).
+Outline: the OpenStreetMap outline extended to every pixel seen as water in 1984–2020 (JRC
+Global Surface Water), plus 250 m (see "Sites of interest"). With the v0.2 outline
+(OpenStreetMap + 500 m) the scores were 0.96 / 0.97 (Buendía, n = 83, 10 m) and
+0.86 / 0.93 (La Serena, n = 79): the new outline needs no hand-tuned buffer and gives the
+same or slightly better scores. On Buendía, 10, 20 and 40 m pixels give the same Spearman
+score; at 40 m the largest area is about 2.5 % lower (narrow arms are lost).
 La Serena straddles three satellite tiles, has a long, branching shore and is often hazy;
 its lower score comes from those dates.
 
-If the warning *"the water fills 97 % of the outline"* appears, the OpenStreetMap outline is
-smaller than the lake: grow it with `--buffer` (metres) or give your own `--aoi`.
+Known limit: in winter, the low sun casts terrain shadows that the water rule (and ESA's own
+scene classification) takes for water. On Buendía they add up to ~12 km² on 6 Feb 2025.
+The outlier filter catches some of them, not all (two shadowed passes in a row hide each
+other); when the water reaches the outline's edge while the lake is far from its maximum
+extent, the pass is marked *doubtful* and the outline is left alone (see below).
 
 ### Sites of interest
 
@@ -144,9 +151,16 @@ Lakes and reservoirs get an outline that covers every level they have reached: t
 first time one is measured, its OpenStreetMap outline is extended to the maximum water
 extent seen by Landsat between 1984 and 2020 (JRC Global Surface Water), islands included,
 plus a 250 m margin (`sinon sites outline SLUG --jrc`, or `--jrc --all` for every
-reservoir at once). If the water still reaches the edge of the outline on some date (a
-record level), SinoN says so, grows the stored outline by 500 m and asks you to run the
-command again.
+reservoir at once); running it again starts from the OpenStreetMap outline, so it never
+grows twice. If the water reaches the edge of the outline on a date when the lake also
+fills at least 90 % of its maximum extent and the pass is not an outlier (a record level),
+SinoN says so, grows the stored outline by 500 m and asks you to run the command again.
+Otherwise (terrain shadows, flooded fields) the pass is only marked doubtful.
+
+Downloaded bands are cached per satellite pass and per grid, not per outline: the grid is
+the outline's bounding box widened to multiples of 0.05°, so a new or grown outline of the
+same lake reuses them (Buendía, 2 years: 197 s the first time, 13 s with an outline grown
+by 100 m).
 
 The database is a single SQLite file in your user data folder (`sinon db path` shows where;
 `SINON_DB_PATH` moves it). Sites found automatically are marked unverified until you check

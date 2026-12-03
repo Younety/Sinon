@@ -35,6 +35,10 @@ BAND_ASSETS = {
 
 RESOLUTION_M = 10.0
 MAX_PIXELS = 4e6  # above this, auto_resolution picks a coarser grid
+# Grids for imagery are snapped outwards to this lattice (degrees): a band read on a grid
+# depends only on the grid, so two outlines of one lake (OSM, JRC, grown by 500 m...) fall
+# on the same grid and share the cached bands instead of downloading them again.
+SNAP_DEG = 0.05
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,26 @@ class Grid:
         width = max(1, math.ceil((bbox.east - bbox.west) / dx))
         height = max(1, math.ceil((bbox.north - bbox.south) / dy))
         return cls(bbox.west, bbox.south, bbox.east, bbox.north, width, height, resolution_m)
+
+    @classmethod
+    def snapped(cls, bbox: BBox, resolution_m: float = RESOLUTION_M,
+                step: float = SNAP_DEG) -> Grid:
+        """Grid over `bbox` widened to multiples of `step` degrees (see SNAP_DEG)."""
+        def down(x):  # the small epsilon keeps 40.15 from becoming 40.10 + 0.0499999
+            return round(math.floor(x / step + 1e-9) * step, 6)
+
+        def up(x):
+            return round(math.ceil(x / step - 1e-9) * step, 6)
+
+        return cls.for_bbox(BBox(max(-180.0, down(bbox.west)), max(-90.0, down(bbox.south)),
+                                 min(180.0, up(bbox.east)), min(90.0, up(bbox.north))),
+                            resolution_m)
+
+    @property
+    def key(self) -> str:
+        """Name of the grid in cache file names."""
+        return (f"{self.west:.4f}_{self.south:.4f}_{self.east:.4f}_{self.north:.4f}_"
+                f"{self.resolution_m:g}m")
 
     @property
     def transform(self):
@@ -99,7 +123,7 @@ def auto_resolution(bbox: BBox, max_pixels: float = MAX_PIXELS) -> float:
     fewer bytes downloaded: 20 m reads a quarter of the data of 10 m. For a lake of tens of
     km², the area changes by well under 1 % (only shore pixels are affected)."""
     for res in (10.0, 20.0, 40.0, 80.0):
-        g = Grid.for_bbox(bbox, res)
+        g = Grid.snapped(bbox, res)
         if g.width * g.height <= max_pixels:
             return res
     return 80.0
@@ -245,8 +269,9 @@ def _mosaic(scenes: list[SceneRef], backend: DataBackend, band: str, grid: Grid,
     merging, because two tiles may need different corrections."""
     out = None
     for sc in scenes:
-        raw = _band(sc, backend, band, grid,
-                    out_dir / f"{_stem(sc, aoi, grid.resolution_m)}_{band}.tif", refresh)
+        # Named after the grid, not the outline: see SNAP_DEG.
+        raw = _band(sc, backend, band, grid, out_dir / f"{sc.id}_{grid.key}_{band}.tif",
+                    refresh)
         val = convert(raw, sc) if convert else raw
         if out is None:
             out, filled = val.copy(), raw != 0
@@ -275,7 +300,7 @@ PREVIEW_MAX_PX = 1600
 def fetch_preview(scenes: SceneRef | Sequence[SceneRef], backend: DataBackend,
                   area: AOI | BBox, out_dir: Path, *, refresh: bool = False,
                   max_px: int = PREVIEW_MAX_PX) -> Path:
-    """True-colour WebP of the area's bounding box, at most `max_px` on its longest side,
+    """True-colour WebP of the area's snapped grid (see SNAP_DEG), at most `max_px` on its longest side,
     adjacent tiles merged. Read from the file's reduced-resolution copies, so it costs a few
     hundred kB per pass, whatever the size of the area."""
     import numpy as np
@@ -283,11 +308,12 @@ def fetch_preview(scenes: SceneRef | Sequence[SceneRef], backend: DataBackend,
 
     scenes = _as_list(scenes)
     aoi = _as_aoi(area)
-    full = Grid.for_bbox(aoi.bbox)
+    full = Grid.snapped(aoi.bbox)
     res = max(RESOLUTION_M, RESOLUTION_M * max(full.width, full.height) / max_px)
-    grid = Grid.for_bbox(aoi.bbox, res)
+    grid = Grid.snapped(aoi.bbox, res)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{_stem(scenes, aoi, res)}_preview.webp"
+    extra = f"+{len(scenes) - 1}" if len(scenes) > 1 else ""
+    path = out_dir / f"{scenes[0].id}{extra}_{grid.key}_preview.webp"
     if not refresh and path.exists():
         return path
     rgb = None
@@ -378,7 +404,7 @@ def aoi_cloud_free_fraction(scene: SceneRef | Sequence[SceneRef], backend: DataB
     from sinon.analysis.indices import valid_pixels
 
     aoi = _as_aoi(area)
-    grid = Grid.for_bbox(aoi.bbox, resolution_m)
+    grid = Grid.snapped(aoi.bbox, resolution_m)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
         scl, _ = _mosaic(_as_list(scene), backend, "scl", grid, aoi, out_dir, refresh)
@@ -413,9 +439,9 @@ def fetch_masks(scene: SceneRef | Sequence[SceneRef], backend: DataBackend, area
         raise NotImplementedError("masks need Sentinel-2 L2A")
 
     aoi = _as_aoi(area)
-    grid = Grid.for_bbox(aoi.bbox, resolution_m)
+    grid = Grid.snapped(aoi.bbox, resolution_m)
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = _stem(scene, aoi, resolution_m)
+    stem = _stem(scene, aoi, resolution_m)  # mask images depend on the outline: keep it
     # Every mask needs at least one band to know where data exists.
     needed = sorted({b for m in masks for b in MASKS[m].bands} or {"green"})
 

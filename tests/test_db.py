@@ -253,3 +253,41 @@ def test_jrc_extent_reads_the_extent_layer(tmp_path):
 
     water, _grid = jrc_extent(BBox(-3.0, 40.0, -2.9, 40.1), FakePC())
     assert 0.2 < water.mean() < 0.3  # the 100 x 100 block of a 200 x 200 tile
+
+
+def test_extensions_keep_the_imported_outline_as_base(tmp_path):
+    with SiteDB() as db:
+        sid = db.upsert_site(Site("Lake", "lake", square(1, 40), "osm"), source="osm",
+                             source_ref="way/9")
+        db.set_outline(sid, square(1, 40, 0.2), "jrc_gsw_max_extent+osm+250m")
+        st = db.get(sid)
+        assert st.geometry == square(1, 40, 0.2)
+        assert st.base_aoi().shape.equals(Site("x", "lake", square(1, 40), "osm").to_aoi().shape)
+        db.set_outline(sid, square(2, 40), "user", base=True)  # the user's own outline
+        assert db.get(sid).base_aoi().shape.bounds[0] == 2
+
+
+def test_version_1_database_gets_base_outlines(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    with SiteDB(path) as db:
+        a = db.upsert_site(Site("A", "lake", square(1, 40), "osm"), source="osm", source_ref="1")
+        b = db.upsert_site(Site("B", "lake", square(3, 40), "osm"), source="osm", source_ref="2")
+        db.set_outline(b, square(3, 40, 0.2), "jrc_gsw_max_extent+osm+250m")
+    con = sqlite3.connect(path)  # back to the version 1 layout
+    con.execute("ALTER TABLE sites DROP COLUMN base_geometry")
+    con.commit()
+    con.close()
+    with SiteDB(path) as db:
+        assert db.get(a).base_geometry is not None  # still as imported: it is the base
+        assert db.get(b).base_geometry is None  # extended: the base is unknown
+
+
+def test_max_extent_is_stored_with_the_outline(tmp_path):
+    with SiteDB() as db:
+        sid = db.upsert_site(Site("Lake", "lake", square(1, 40), "osm"), source="osm",
+                             source_ref="way/10")
+        assert db.get(sid).max_extent_aoi() is None
+        db.set_outline(sid, square(1, 40, 0.2), "jrc", max_extent=square(1, 40, 0.15))
+        assert db.get(sid).max_extent_aoi().shape.bounds[2] == pytest.approx(1.15)

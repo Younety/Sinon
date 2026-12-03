@@ -24,6 +24,19 @@
   warning, which could not tell a full lake from a cut one.
 - Fixed: files stored in degrees (JRC) were read from their coarsest overview, the pixel
   size in degrees being compared with metres.
+- Record levels need the lake near its maximum extent: a pass touching the edge counts only
+  if it is not an outlier and the water fills ≥ 90 % of the JRC maximum extent (measured
+  inside that extent, stored per site). Otherwise the pass is marked `doubtful` (also in the
+  saved observations) and the outline is left alone. Winter terrain shadows on Buendía
+  (6 and 26 Feb 2025) had grown its outline twice by mistake.
+- Re-running `sites outline --jrc` starts again from the imported outline (new
+  `base_geometry` column, schema version 2, migrated automatically): it used to add 250 m
+  on top of the previous extension each time (Buendía had reached 138 km² instead of 81).
+- Band and preview cache named after a grid snapped to multiples of 0.05° instead of the
+  outline: a new or grown outline reuses the downloads (Buendía, 2 years: 197 s → 13 s).
+  Small areas read a slightly larger box; the polygon still decides what is counted.
+- Validation with JRC outlines (no `--buffer`): Buendía n = 84, ρ 0.963, r 0.963 (20 m);
+  La Serena n = 75, ρ 0.869, r 0.940 (40 m).
 - Maps show a single copy of the world (no repeated continents, no panning past the edges).
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.

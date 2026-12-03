@@ -123,7 +123,16 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 - **Lake outlines = JRC max water extent pieces touching the OSM outline ∪ OSM, holes
   filled, + 250 m** (OSM outlines are traced at one level: Buendía 36 km² mapped vs
   82.6 km² full). **Record levels**: if water covers > 5 % of the outline's edge on a
-  pass, warn, grow the stored outline by 500 m, ask to re-run.
+  pass **and** the pass is not an outlier **and** water fills ≥ 90 % of the JRC max extent
+  (measured inside it; `series.record_levels`), grow the stored outline by 500 m, ask to
+  re-run; otherwise mark the pass `doubtful`, outline untouched (winter terrain shadows on
+  Buendía: 82–86 % filled vs 93–99 % for real high water). `--jrc` always restarts from
+  `base_geometry` (the imported outline), so it is idempotent.
+- **Cache keyed by grid, not outline** (2026-12-03): imagery grids are the AOI bbox snapped
+  outwards to 0.05° (`Grid.snapped`, `SNAP_DEG`); band/preview files are named
+  `{scene}_{grid.key}_{band}`; mask PNGs keep the AOI hash. Areas vs the old per-outline grid:
+  −0.08 % on a synthetic test. Snapping can push auto resolution one step coarser
+  (Buendía now 20 m).
 - Maps: Esri basemaps (OSM tiles refuse `file://`, CARTO needs a key), one copy of the
   world, "back to area" button. Timeline opens in the browser (a PNG opened Windows Photos).
 - **Name stays SinoN** (2026-12-03). Lynceus and Lynkeus were checked: Lynceus is taken on
@@ -141,19 +150,27 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 - **v0.3 in progress** — site database. Done: SQLite DB, generic kinds, Spain import
   (322 of 402 MITECO reservoirs matched in OSM after regional-name matching), `--site`
   everywhere, observations saved, JRC outlines, record-level edge check, single-world maps.
+  JRC outlines checked (2026-12-03): Buendía max extent 40.5 km² → outline 80.7 km² (the
+  "> 43 km²" expectation was wrong: JRC covers 1984–2020 and Buendía peaked at 891 hm³ in
+  June 1998, below 2025's 930 hm³). Validation with JRC outlines, no `--buffer`, in README:
+  Buendía n = 84, ρ 0.963, r 0.963 (20 m); La Serena n = 75, ρ 0.869, r 0.940 (40 m).
   **Next steps, in order:**
-  1. Re-run `sinon sites outline buendia-es --jrc` (overview bug for files in degrees
-     fixed in 74baa43): the max extent must exceed ~43 km² (measured in 2025 at 930 hm³);
-     if not, investigate (asset, connectivity, search box).
-  2. Re-run `validate` on Buendía and La Serena with JRC outlines (no `--buffer`);
-     compare with the v0.2 scores; update the README table.
+  1. Terrain shadows in winter are taken for water (ESA SCL says "water" too): +12 km² on
+     Buendía 6 Feb 2025. Proper fix = shadow mask from a DEM (Copernicus GLO-30) and the
+     sun angles in the STAC metadata, shadowed pixels = unknown (gap-filled). Ask Paul first:
+     it is a method change that needs re-validation.
+  2. La Serena hits "Catalogue limit reached" (3 tiles × 2 years > `--max-scenes`): raise
+     the default or paginate by year, then re-validate.
   3. The 80 unmatched MITECO names (e.g. Alcalá del Río, Algeciras, Arenós, La Breña II,
      El Carpio): check how OSM tags them; manual mapping file if needed.
   4. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
      without re-importing; then oil terminals (OSM + Global Energy Monitor).
   5. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
-- Known oddity: a one-off rasterio `NotGeoreferencedWarning` at the start of some runs
-  (seen in a worker thread, not reproduced in tests); harmless so far, find its source.
+- Known oddity: a one-off rasterio `NotGeoreferencedWarning`. Located (2026-12-03): raised in
+  `rasterio.features.geometry_mask` (`fetch._inside`, via `aoi_cloud_free_fraction`) in a
+  worker thread; reproduced by `test_timeline_page_lists_every_kept_pass`, not when called
+  alone, masks verified correct. Probably GDAL thread-local error state from another call
+  surfacing there; not fixed.
 - `examples/serre_poncon.geojson` and `examples/etang_de_soulcem.geojson` are Paul's,
   deliberately untracked.
 

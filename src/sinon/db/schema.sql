@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS sites (
     north           REAL NOT NULL,
     geometry        TEXT NOT NULL,              -- GeoJSON Polygon or MultiPolygon
     outline_source  TEXT NOT NULL,              -- osm, jrc_gsw_max_extent, user, bbox...
+    -- The outline as imported or drawn, before any automatic extension: extensions always
+    -- start again from it, so running one twice does not grow the outline twice.
+    base_geometry   TEXT,
+    -- Water bodies: every pixel seen as water 1984-2020 (JRC), touching the lake, before
+    -- any margin. Tells a record level from false water at the outline's edge.
+    max_extent_geometry TEXT,
     area_km2        REAL,
     attributes      TEXT NOT NULL DEFAULT '{}', -- JSON, keys documented in sinon.db.kinds
     -- Sites found automatically stay unverified until checked by hand, so one wrong

@@ -52,6 +52,10 @@ class SeriesPoint:
     # Share of the outline's edge covered by the mask: a lake reaching its outline is
     # bigger than the outline (record level, outline too tight) and its area is cut.
     edge_contact: dict[str, float] = field(default_factory=dict)
+    # Mask area inside the lake's maximum extent 1984-2020 (JRC), when it is known: water
+    # beyond it on a low-water date is more likely shadows or wet fields than lake.
+    in_max_extent_km2: dict[str, float] = field(default_factory=dict)
+    doubtful: dict[str, bool] = field(default_factory=dict)  # see cli._check_edge
 
 
 @dataclass(frozen=True)
@@ -180,6 +184,38 @@ def touching_edge(points, mask: str, limit: float = EDGE_CONTACT_LIMIT) -> list:
     return [p for p in points if p.edge_contact.get(mask, 0.0) > limit]
 
 
+# A pass reaching the outline's edge counts as a record level only if the lake also fills
+# at least this share of its maximum extent. Winter terrain shadows on Buendía (6 Feb
+# 2025, 580 hm³) reached 32 % of the edge with 82-86 % of the extent filled; real high
+# water (May-June 2025, 920-930 hm³) filled 93-99 %.
+RECORD_SHARE = 0.9
+
+
+def record_levels(points, mask: str, max_extent_km2: float | None) -> tuple[list, list]:
+    """Split the passes touching the edge into (record levels, doubtful). A record level
+    is not an outlier and fills RECORD_SHARE of the maximum extent: measured inside the
+    extent when it was given to build_series, else on the whole area. Without a known
+    maximum extent, every non-outlier touching pass counts as a record level."""
+    record, doubtful = [], []
+    for p in touching_edge(points, mask):
+        area = p.in_max_extent_km2.get(mask, p.areas_km2.get(mask, 0.0))
+        ok = not p.outlier.get(mask) and (
+            max_extent_km2 is None or area >= RECORD_SHARE * max_extent_km2)
+        (record if ok else doubtful).append(p)
+    return record, doubtful
+
+
+def _in_max_extent(point_results, extent: AOI, grid) -> None:
+    """Mask area inside the maximum extent, per pass. In place."""
+    from sinon.data.fetch import _inside
+
+    zone = _inside(extent, grid)
+    for p, results in point_results:
+        for r in results:
+            if r.name != "clouds" and r.mask is not None:
+                p.in_max_extent_km2[r.name] = float((r.mask & zone).sum()) * grid.pixel_area_km2
+
+
 def _paler(colour: tuple[int, int, int]) -> tuple[int, int, int]:
     return tuple(int(c + (255 - c) * 0.6) for c in colour)
 
@@ -256,10 +292,13 @@ def flag_outliers(points: list[SeriesPoint], name: str) -> None:
 def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: list[str],
                  cache_dir: Path, *, max_cloud: float = 60.0, min_valid: float = 0.7,
                  max_scenes: int = 1000, refresh: bool = False, workers: int = 4,
-                 progress=None, resolution_m: float | None = None) -> tuple[list[SeriesPoint], list[Rejected], bool]:
+                 progress=None, resolution_m: float | None = None,
+                 max_extent: AOI | None = None) -> tuple[list[SeriesPoint], list[Rejected], bool]:
     """Returns (points, rejected, truncated). `truncated` means the catalogue returned
     `max_scenes` results, so older passes may be missing: shorten the period or raise it.
     `resolution_m` None picks it from the size of the area (see fetch.auto_resolution).
+    `max_extent`: the lake's maximum extent (JRC), to tell record levels from false
+    detections at the outline's edge (see record_levels).
 
     Passes are processed `workers` at a time: the time goes into waiting for remote reads,
     not into computing, so a few parallel downloads divide the duration accordingly. Four is
@@ -288,11 +327,13 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
     kept.sort(key=lambda pr: pr[0].day)
     rejected.sort(key=lambda r: r.day)
 
-    grid = Grid.for_bbox(aoi.bbox, res)
+    grid = Grid.snapped(aoi.bbox, res)  # the grid fetch_masks used
     pixel_area = grid.pixel_area_km2
     rescue(kept, pixel_area)
     fill_gaps(kept, pixel_area)
     _edge_contact(kept, aoi, grid)
+    if max_extent is not None and kept:
+        _in_max_extent(kept, max_extent, grid)
     points = [p for p, _ in kept]
     for name in masks:
         flag_outliers(points, name)

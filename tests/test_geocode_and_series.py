@@ -253,3 +253,31 @@ def test_rescue_keeps_hazy_lake_not_dark_forest():
     assert pairs[3][0].areas_km2["water"] == 8  # the lake is back
     assert not hazy.mask[:, 3].any()  # the forest is not
     assert all(p.areas_km2["water"] == 8 for p, _ in pairs[:3])
+
+
+def test_record_level_needs_the_lake_near_its_maximum_extent():
+    from sinon.analysis.series import SeriesPoint, record_levels
+
+    def pt(day, area, in_extent, edge, outlier=False):
+        return SeriesPoint(date(2025, 1, day), "s", 0.0, 1.0, {"water": area},
+                           outlier={"water": outlier}, edge_contact={"water": edge},
+                           in_max_extent_km2={"water": in_extent})
+
+    shadows = pt(6, 47.0, 34.7, 0.32)  # Buendía, 6 Feb 2025: big area, extent not filled
+    high = pt(7, 47.9, 40.2, 0.08)  # real high water: extent filled
+    spike = pt(8, 47.9, 40.2, 0.08, outlier=True)
+    calm = pt(9, 35.0, 34.0, 0.0)  # not touching the edge at all
+    record, doubtful = record_levels([shadows, high, spike, calm], "water", 40.54)
+    assert record == [high] and doubtful == [shadows, spike]
+    # Without a known maximum extent, only outliers are set aside.
+    record, doubtful = record_levels([shadows, spike], "water", None)
+    assert record == [shadows] and doubtful == [spike]
+
+
+def test_series_measures_water_inside_the_maximum_extent(make_tile, tmp_path):
+    scenes = [s2(make_tile(water_until=0.6), 2)]
+    west = AOI.from_bbox(BBox(4.30, 51.90, 4.32, 51.95))  # western fifth of AREA
+    points, _, _ = build_series(FakeBackend(scenes), AREA, date(2026, 5, 1),
+                                date(2026, 5, 31), ["water"], tmp_path, max_extent=west)
+    p = points[0]
+    assert 0 < p.in_max_extent_km2["water"] < p.areas_km2["water"]

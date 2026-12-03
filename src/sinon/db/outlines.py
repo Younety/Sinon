@@ -38,6 +38,7 @@ class OutlineResult:
     source: str  # e.g. "jrc_gsw_max_extent+osm+250m"
     jrc_area_km2: float  # JRC pieces kept, before the margin
     area_km2: float
+    jrc_geometry: dict | None = None  # those pieces, holes filled (None: JRC saw nothing)
 
 
 def _search_box(aoi: AOI, km: float = 5.0) -> BBox:
@@ -109,4 +110,5 @@ def lake_outline(aoi: AOI, *, margin_m: float = DEFAULT_MARGIN_M, backend=None,
     source = OUTLINE_SOURCE + ("+osm" if jrc is not None else "-none+osm") + \
         (f"+{margin_m:g}m" if margin_m > 0 else "")
     jrc_area = AOI(mapping(jrc)).area_km2 if jrc is not None else 0.0
-    return OutlineResult(geometry, source, jrc_area, AOI(geometry).area_km2)
+    jrc_geom = mapping(fill(jrc)) if jrc is not None else None
+    return OutlineResult(geometry, source, jrc_area, AOI(geometry).area_km2, jrc_geom)
