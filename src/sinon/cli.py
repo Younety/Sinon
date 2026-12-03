@@ -700,7 +700,8 @@ def series(
     resolution: float = typer.Option(
         0.0, help="Pixel size in metres (10, 20, 40...); 0 = automatic from the area size"
     ),
-    max_scenes: int = typer.Option(1000, help="Max scenes requested from the catalogue"),
+    max_scenes: int = typer.Option(
+        1000, help="Max scenes requested from the catalogue per calendar year"),
     workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
     backend: str = typer.Option(None, help=f"Force a backend: {', '.join(sorted(BACKENDS))}"),
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
@@ -740,8 +741,8 @@ def series(
         workers=min(max(workers, 1), 8), progress=progress, resolution_m=res,
         max_extent=_max_extent(_site(site) if site else None)[0])
     if truncated:
-        typer.echo(f"The catalogue returned {max_scenes} scenes: older passes may be missing. "
-                   "Shorten the period or raise --max-scenes.", err=True)
+        typer.echo(f"The catalogue returned {max_scenes} scenes for one year: passes of that "
+                   "year may be missing. Raise --max-scenes.", err=True)
     typer.echo(f"{len(points)} pass(es) kept, {len(rejected)} rejected (details in the JSON)")
     if not points:
         typer.echo("No usable pass: widen the period, or lower --min-clear.")
@@ -871,7 +872,8 @@ def validate(
     resolution: float = typer.Option(
         0.0, help="Pixel size in metres (10, 20, 40...); 0 = automatic from the area size"
     ),
-    max_scenes: int = typer.Option(1000, help="Max scenes requested from the catalogue"),
+    max_scenes: int = typer.Option(
+        1000, help="Max scenes requested from the catalogue per calendar year"),
     workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache"),
     out_dir: Path = typer.Option(Path("outputs"), help="Where chart and JSON go"),
@@ -935,7 +937,7 @@ def validate(
         max_scenes=max_scenes, workers=min(max(workers, 1), 8), progress=progress,
         resolution_m=res, max_extent=_max_extent(db_site)[0])
     if truncated:
-        typer.echo("Catalogue limit reached: shorten the period or raise --max-scenes.", err=True)
+        typer.echo("Catalogue limit reached for one year: raise --max-scenes.", err=True)
     _summarise_rejections(rejected)
     pairs = match(points, readings)
     sc = score(pairs)

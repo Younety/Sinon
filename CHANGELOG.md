@@ -44,6 +44,9 @@
   the pixels below 1000 = already removed). Validation: Buendía n = 84, ρ 0.994, r 0.993
   (was 0.963 / 0.963); La Serena n = 76, ρ 0.902, r 0.977 (was 0.869 / 0.940, still
   catalogue-limited). The "winter terrain shadows" below were this error.
+- Catalogue searched one calendar year at a time, `--max-scenes` now per year: La Serena
+  touches 6 tiles (1 112 scenes in 2024–2025) and lost its oldest passes to the 1 000 cap.
+  Past years stay cached a month. Validation: La Serena n = 84, ρ 0.928, r 0.971 (40 m).
 - Maps show a single copy of the world (no repeated continents, no panning past the edges).
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.

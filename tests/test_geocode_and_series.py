@@ -281,3 +281,23 @@ def test_series_measures_water_inside_the_maximum_extent(make_tile, tmp_path):
                                 date(2026, 5, 31), ["water"], tmp_path, max_extent=west)
     p = points[0]
     assert 0 < p.in_max_extent_km2["water"] < p.areas_km2["water"]
+
+
+def test_catalogue_searched_one_calendar_year_at_a_time():
+    from sinon.analysis.series import search_by_year
+
+    class Recorder(FakeBackend):
+        def search(self, collection, bbox, start, end, *, max_cloud_cover=None, limit=50):
+            calls.append((start, end))
+            return self.scenes[:limit]
+
+    calls = []
+    scenes, truncated = search_by_year(Recorder([s2({}, 1)]), AREA, date(2024, 3, 5),
+                                       date(2026, 2, 1), 60, 1000)
+    assert calls == [(date(2024, 3, 5), date(2024, 12, 31)), (date(2025, 1, 1), date(2025, 12, 31)),
+                     (date(2026, 1, 1), date(2026, 2, 1))]
+    assert len(scenes) == 3 and not truncated
+    # A year reaching the cap is reported, even if the others do not.
+    _, truncated = search_by_year(Recorder([s2({}, 1), s2({}, 2)]), AREA, date(2025, 1, 1),
+                                  date(2025, 12, 31), 60, 2)
+    assert truncated

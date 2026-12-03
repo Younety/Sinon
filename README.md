@@ -111,7 +111,7 @@ usable pass matched to the closest weekly reading, at most 4 days apart):
 | Reservoir | Capacity | Volume range | Outline | Pixel | Matched dates | Spearman ρ | Pearson r |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | JRC max extent + 250 m (80.7 km²) | 20 m | 84 | 0.99 | 0.99 |
-| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | JRC max extent + 250 m (292.7 km²) | 40 m | 76 | 0.90 | 0.98 |
+| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | JRC max extent + 250 m (292.7 km²) | 40 m | 84 | 0.93 | 0.97 |
 
 Outline: the OpenStreetMap outline extended to every pixel seen as water in 1984–2020 (JRC
 Global Surface Water), plus 250 m (see "Sites of interest"). With the v0.2 outline
@@ -120,11 +120,15 @@ Global Surface Water), plus 250 m (see "Sites of interest"). With the v0.2 outli
 same or slightly better scores. On Buendía, 10, 20 and 40 m pixels give the same Spearman
 score; at 40 m the largest area is about 2.5 % lower (narrow arms are lost).
 La Serena straddles three satellite tiles, has a long, branching shore and is often hazy;
-its lower score comes from those dates. Its figure is provisional: the catalogue query still
-hits its scene limit over three tiles and two years, so some passes are missing.
+its lower score comes from those dates, and from summer 2025: the official volume stays near
+2 000 hm³ while the water area falls from about 104 to 93 km² (not understood yet; one
+hypothesis is shallow flooded pasture covered by vegetation, which the near-infrared ceiling
+counts as dry).
 
 Before the radiometric check described below, the same runs gave 0.96 / 0.96 (Buendía,
-n = 84) and 0.87 / 0.94 (La Serena, n = 75): two Sentinel-2C passes over Buendía (6 and
+n = 84) and 0.87 / 0.94 (La Serena, n = 75, with passes missing: one two-year catalogue
+query over its 6 tiles reached the 1 000-scene cap; the catalogue is now queried one year at
+a time): two Sentinel-2C passes over Buendía (6 and
 26 February 2025) are labelled "offset not applied" by Earth Search while their files are
 already corrected; removing the offset again made the lake negative and dark slopes look
 like water (about 12 km² too much, wrongly put down to terrain shadows at first). SinoN now

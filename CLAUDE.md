@@ -95,6 +95,8 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 - **Auto resolution** 10 → 20 → 40 → 80 m keeping ≤ 4 M pixels, read from overviews.
   Buendía test: same Spearman at 10/20/40 m, max area −2.5 % at 40 m.
 - **Same-pass tiles are merged** (La Serena spans three tiles).
+- **Catalogue searched per calendar year** (2026-12-03), `max_scenes` per year: La Serena's
+  bbox touches 6 tiles (1 112 scenes in 2024–2025 > 1 000 cap); past years cache 30 days.
 - **SQLite, not PostGIS** (decided 2026-12-03): one file in the user data folder
   (`platformdirs`; `%LOCALAPPDATA%\sinon\sinon.db` on Windows; `SINON_DB_PATH`
   overrides), no server, plain SQL + GeoJSON so a PostGIS port later only touches
@@ -142,15 +144,17 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   JRC outlines checked (2026-12-03): Buendía max extent 40.5 km² → outline 80.7 km² (the
   "> 43 km²" expectation was wrong: JRC covers 1984–2020 and Buendía peaked at 891 hm³ in
   June 1998, below 2025's 930 hm³). Validation with JRC outlines, no `--buffer`, after the
-  offset fix, in README: Buendía n = 84, ρ 0.994, r 0.993 (20 m); La Serena n = 76,
-  ρ 0.902, r 0.977 (40 m, catalogue-limited).
+  offset fix and per-year catalogue search, in README: Buendía n = 84, ρ 0.994, r 0.993
+  (20 m); La Serena n = 84, ρ 0.928, r 0.971 (40 m).
   The "winter terrain shadows" (+12 km² on Buendía 6 Feb 2025) were the offset error; the
   DEM shows 0.02 km² of shadow there. A DEM shadow mask (Copernicus GLO-30 + STAC sun
   angles, self + cast shadows) is drafted on local branch `terrain-shadows`, not wired in:
   only worth it in mountains, with validation data there. Ask the author before resuming.
   **Next steps, in order:**
-  1. La Serena hits "Catalogue limit reached" (3 tiles × 2 years > `--max-scenes`): raise
-     the default or paginate by year, then re-validate.
+  1. La Serena, summer 2025: official volume flat near 2 000 hm³ but water area falls
+     104 → 93 km² (June onwards) and stays there. Not understood. Check the masks on a
+     June/July 2025 pass vs April (where is water lost? shallow flooded pasture with
+     vegetation, NIR > 0.15?) before changing anything; method change = ask the author.
   2. The 80 unmatched MITECO names (e.g. Alcalá del Río, Algeciras, Arenós, La Breña II,
      El Carpio): check how OSM tags them; manual mapping file if needed.
   3. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites

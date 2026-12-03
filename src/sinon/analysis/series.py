@@ -290,13 +290,33 @@ def flag_outliers(points: list[SeriesPoint], name: str) -> None:
         p.outlier[name] = bool(mad > 0 and abs(values[i] - med) > HAMPEL_K * mad)
 
 
+def search_by_year(backend: DataBackend, aoi: AOI, start: date, end: date,
+                   max_cloud: float | None, max_scenes: int) -> tuple[list[SceneRef], bool]:
+    """Scenes over the period, one catalogue query per calendar year, each capped at
+    `max_scenes`; `truncated` if any year reached its cap. A large area straddles several
+    tiles: La Serena touches 6, giving 480 scenes in 2024 and 632 in 2025 (Sentinel-2C
+    joined), so one capped two-year query lost the oldest passes, the catalogue sorting
+    newest first. Per year, the query stays bounded and a past year stays cached for a
+    month (see cache.search_ttl) while the current one is refreshed."""
+    scenes: list[SceneRef] = []
+    truncated = False
+    for year in range(start.year, end.year + 1):
+        found = backend.search(SENTINEL_2_L2A, aoi.bbox, max(start, date(year, 1, 1)),
+                               min(end, date(year, 12, 31)), max_cloud_cover=max_cloud,
+                               limit=max_scenes)
+        truncated |= len(found) >= max_scenes
+        scenes += found
+    return scenes, truncated
+
+
 def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: list[str],
                  cache_dir: Path, *, max_cloud: float = 60.0, min_valid: float = 0.7,
                  max_scenes: int = 1000, refresh: bool = False, workers: int = 4,
                  progress=None, resolution_m: float | None = None,
                  max_extent: AOI | None = None) -> tuple[list[SeriesPoint], list[Rejected], bool]:
     """Returns (points, rejected, truncated). `truncated` means the catalogue returned
-    `max_scenes` results, so older passes may be missing: shorten the period or raise it.
+    `max_scenes` results for one calendar year (see search_by_year), so passes of that year
+    may be missing: raise it.
     `resolution_m` None picks it from the size of the area (see fetch.auto_resolution).
     `max_extent`: the lake's maximum extent (JRC), to tell record levels from false
     detections at the outline's edge (see record_levels).
@@ -309,9 +329,7 @@ def build_series(backend: DataBackend, aoi: AOI, start: date, end: date, masks: 
 
     res = resolution_m or auto_resolution(aoi.bbox)
 
-    scenes = backend.search(SENTINEL_2_L2A, aoi.bbox, start, end,
-                            max_cloud_cover=max_cloud, limit=max_scenes)
-    truncated = len(scenes) >= max_scenes
+    scenes, truncated = search_by_year(backend, aoi, start, end, max_cloud, max_scenes)
     candidates = passes_per_day(scenes, aoi)
     kept, rejected = [], []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
