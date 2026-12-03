@@ -89,9 +89,15 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 - **Gap filling** under clouds from per-pixel water occurrence (Zhao & Gao 2018; Mullen
   et al. 2021); hidden water drawn paler on maps; numbers keep "observed" and "filled".
 - **Rescue** of haze/glint water: ESA class "water" missed by MNDWI is accepted only where
-  the pixel is water on ≥ 25 % of its other dates (diagnosed on La Serena, 19 Oct 2025).
+  the pixel is water by MNDWI **or** ESA on ≥ 25 % of its dates **and** by MNDWI on ≥ 5 %
+  (changed 2026-12-03, author's go: counting MNDWI alone lost ground flooded in March 2025
+  on La Serena, 104 → 93 km² while the volume stayed flat; the 5 % keeps out dark land ESA
+  calls water but MNDWI never does). Diagnosed first on La Serena, 19 Oct 2025.
 - **Hampel filter** flags outliers (window 3, 3 scaled MAD); flagged, never deleted.
 - **Spearman is the main validation score**: area and volume are monotonic, not linear.
+  Published with it (2026-12-03, author's go): the **gap to the monotone curve** (mean
+  |area − isotonic fit of area on volume|, km² and % of median area), because Spearman
+  rewards a wrong drift on a volume plateau (La Serena 2025).
 - **Auto resolution** 10 → 20 → 40 → 80 m keeping ≤ 4 M pixels, read from overviews.
   Buendía test: same Spearman at 10/20/40 m, max area −2.5 % at 40 m.
 - **Same-pass tiles are merged** (La Serena spans three tiles).
@@ -144,22 +150,19 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   JRC outlines checked (2026-12-03): Buendía max extent 40.5 km² → outline 80.7 km² (the
   "> 43 km²" expectation was wrong: JRC covers 1984–2020 and Buendía peaked at 891 hm³ in
   June 1998, below 2025's 930 hm³). Validation with JRC outlines, no `--buffer`, after the
-  offset fix and per-year catalogue search, in README: Buendía n = 84, ρ 0.994, r 0.993
-  (20 m); La Serena n = 84, ρ 0.928, r 0.971 (40 m).
+  offset fix, per-year catalogue search and the new rescue, in README: Buendía n = 84,
+  ρ 0.994, r 0.992, gap 0.13 km² (20 m); La Serena n = 83, ρ 0.869, r 0.986, gap 0.40 km²
+  (40 m; ρ low only because of the 2025 volume plateau).
   The "winter terrain shadows" (+12 km² on Buendía 6 Feb 2025) were the offset error; the
   DEM shows 0.02 km² of shadow there. A DEM shadow mask (Copernicus GLO-30 + STAC sun
   angles, self + cast shadows) is drafted on local branch `terrain-shadows`, not wired in:
   only worth it in mountains, with validation data there. Ask the author before resuming.
   **Next steps, in order:**
-  1. La Serena, summer 2025: official volume flat near 2 000 hm³ but water area falls
-     104 → 93 km² (June onwards) and stays there. Not understood. Check the masks on a
-     June/July 2025 pass vs April (where is water lost? shallow flooded pasture with
-     vegetation, NIR > 0.15?) before changing anything; method change = ask the author.
-  2. The 80 unmatched MITECO names (e.g. Alcalá del Río, Algeciras, Arenós, La Breña II,
+  1. The 80 unmatched MITECO names (e.g. Alcalá del Río, Algeciras, Arenós, La Breña II,
      El Carpio): check how OSM tags them; manual mapping file if needed.
-  3. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
+  2. Export a curated `data/sites/reservoirs_es.geojson` (ODbL) so others get sites
      without re-importing; then oil terminals (OSM + Global Energy Monitor).
-  4. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
+  3. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
 - Known oddity: a one-off rasterio `NotGeoreferencedWarning`. Located (2026-12-03): raised in
   `rasterio.features.geometry_mask` (`fetch._inside`, via `aoi_cloud_free_fraction`) in a
   worker thread; reproduced by `test_timeline_page_lists_every_kept_pass`, not when called

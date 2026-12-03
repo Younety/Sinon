@@ -102,16 +102,20 @@ sinon validate --reservoir "Buendía" --start 2024-01-01 --end 2025-12-31
 
 Compares the satellite water area of a Spanish reservoir with its official weekly stored volume
 (MITECO Boletín Hidrológico, every reservoir above 5 hm³). The official database is downloaded
-automatically. Output: an overlay chart, a scatter plot and two correlation scores (Spearman,
-the main score because area and volume are not proportional, and Pearson).
+automatically. Output: an overlay chart, a scatter plot and three scores: Spearman (the main
+score, because area and volume are not proportional), Pearson, and the gap to the monotone
+curve, i.e. the mean distance in km² between each point and the best never-decreasing curve
+area = f(volume) (isotonic regression). The third score exists because Spearman misleads on
+a plateau: when the volume barely moves for months, ranks inside the plateau are noise, and
+an area drifting wrongly along a slight volume drift scores better than a flat, correct one.
 
 Results so far (2024–2025, satellite water area vs. official stored volume, one point per
 usable pass matched to the closest weekly reading, at most 4 days apart):
 
-| Reservoir | Capacity | Volume range | Outline | Pixel | Matched dates | Spearman ρ | Pearson r |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | JRC max extent + 250 m (80.7 km²) | 20 m | 84 | 0.99 | 0.99 |
-| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | JRC max extent + 250 m (292.7 km²) | 40 m | 84 | 0.93 | 0.97 |
+| Reservoir | Capacity | Volume range | Outline | Pixel | Matched dates | Spearman ρ | Pearson r | Gap to monotone curve |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Buendía (Cuenca) | 1 705 hm³ | ≈ 340–930 hm³ | JRC max extent + 250 m (80.7 km²) | 20 m | 84 | 0.99 | 0.99 | 0.13 km² (0.3 %) |
+| La Serena (Badajoz) | 3 219 hm³ | ≈ 460–2 080 hm³ | JRC max extent + 250 m (292.7 km²) | 40 m | 83 | 0.87 | 0.99 | 0.40 km² (0.5 %) |
 
 Outline: the OpenStreetMap outline extended to every pixel seen as water in 1984–2020 (JRC
 Global Surface Water), plus 250 m (see "Sites of interest"). With the v0.2 outline
@@ -119,11 +123,17 @@ Global Surface Water), plus 250 m (see "Sites of interest"). With the v0.2 outli
 0.86 / 0.93 (La Serena, n = 79): the new outline needs no hand-tuned buffer and gives the
 same or slightly better scores. On Buendía, 10, 20 and 40 m pixels give the same Spearman
 score; at 40 m the largest area is about 2.5 % lower (narrow arms are lost).
-La Serena straddles three satellite tiles, has a long, branching shore and is often hazy;
-its lower score comes from those dates, and from summer 2025: the official volume stays near
-2 000 hm³ while the water area falls from about 104 to 93 km² (not understood yet; one
-hypothesis is shallow flooded pasture covered by vegetation, which the near-infrared ceiling
-counts as dry).
+La Serena's Spearman score is lower because of its 2025 plateau (volume 2 000–2 080 hm³ from
+April to December): ranks inside it are noise. Its gap to the monotone curve is 0.5 %.
+The plateau used to read as a fall from about 104 to 93 km²: MNDWI misses water on many
+La Serena dates (summer: short-wave and near infrared of water raised to 0.03–0.05, likely
+sun glint or haze; November–December: green of water at 0.001–0.004, likely atmospheric
+over-correction). ESA's classification still says water there, but the rescue required the
+pixel to be water by MNDWI on 25 % of its dates, which ground flooded in March 2025 never
+reached. The rescue now counts the dates ESA calls it water too, as long as MNDWI confirms it
+on at least 5 % of them. Before: ρ 0.928, r 0.971, gap 1.08 km² (1.4 %), n = 84. Buendía
+is unchanged. The absolute area of the plateau is not validated (the reference gives
+volumes): without the 5 % condition it reads about 110 km² instead of 102.
 
 Before the radiometric check described below, the same runs gave 0.96 / 0.96 (Buendía,
 n = 84) and 0.87 / 0.94 (La Serena, n = 75, with passes missing: one two-year catalogue

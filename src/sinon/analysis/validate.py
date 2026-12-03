@@ -3,6 +3,14 @@
 Water area and stored volume are not linearly related (a reservoir is wider at the top), so
 the main score is Spearman's rank correlation: does the area go up and down when the volume
 does? Pearson's correlation is reported too, plus the number of matched dates.
+
+Spearman has a blind spot: on a plateau (volume nearly constant for months) the ranks
+inside the plateau are noise, and an area drifting wrongly with a slight volume drift scores
+*better* than a flat, correct one (La Serena 2025: a measurement error raised ρ). Hence a
+third score, the gap to the monotone curve: the mean distance (km², and % of the median
+area) between each point and the best non-decreasing curve area = f(volume), found by
+isotonic regression. It needs no assumption on the curve's shape, only that a fuller
+reservoir is never smaller, and it measures scatter in the unit of the result.
 """
 
 from __future__ import annotations
@@ -30,6 +38,8 @@ class Scores:
     n: int
     pearson: float
     spearman: float
+    monotone_gap_km2: float = float("nan")  # mean |area - monotone fit|
+    monotone_gap_pct: float = float("nan")  # the same, % of the median area
 
 
 def match(points: list[SeriesPoint], readings: list[Reading], mask: str = "water",
@@ -59,6 +69,19 @@ def _ranks(x: np.ndarray) -> np.ndarray:
     return ranks
 
 
+def isotonic(y: np.ndarray) -> np.ndarray:
+    """Least-squares non-decreasing fit of `y` (pool adjacent violators): neighbouring
+    values that go down are replaced by their mean until the sequence never decreases."""
+    blocks: list[list[float]] = []  # [mean, weight]
+    for v in np.asarray(y, dtype=float):
+        blocks.append([v, 1.0])
+        while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
+            v2, w2 = blocks.pop()
+            v1, w1 = blocks.pop()
+            blocks.append([(v1 * w1 + v2 * w2) / (w1 + w2), w1 + w2])
+    return np.concatenate([np.full(int(w), v) for v, w in blocks]) if blocks else np.array([])
+
+
 def score(pairs: list[Pair]) -> Scores:
     if len(pairs) < 3:
         return Scores(len(pairs), float("nan"), float("nan"))
@@ -66,7 +89,9 @@ def score(pairs: list[Pair]) -> Scores:
     v = np.array([p.reference for p in pairs])
     pearson = float(np.corrcoef(a, v)[0, 1])
     spearman = float(np.corrcoef(_ranks(a), _ranks(v))[0, 1])
-    return Scores(len(pairs), pearson, spearman)
+    by_volume = a[np.argsort(v, kind="mergesort")]
+    gap = float(np.mean(np.abs(by_volume - isotonic(by_volume))))
+    return Scores(len(pairs), pearson, spearman, gap, 100 * gap / float(np.median(a)))
 
 
 def plot_validation(points: list[SeriesPoint], readings: list[Reading], pairs: list[Pair],
@@ -101,7 +126,9 @@ def plot_validation(points: list[SeriesPoint], readings: list[Reading], pairs: l
     ax_sc.set_xlabel("Official volume (hm³)")
     ax_sc.set_ylabel("Satellite water area (km²)")
     ax_sc.set_title(f"n = {scores.n}   Spearman ρ = {scores.spearman:.2f}   "
-                    f"Pearson r = {scores.pearson:.2f}", fontsize=9)
+                    f"Pearson r = {scores.pearson:.2f}\ngap to monotone curve "
+                    f"{scores.monotone_gap_km2:.2f} km² ({scores.monotone_gap_pct:.1f} %)",
+                    fontsize=9)
     ax_sc.grid(alpha=0.3)
     for a in (ax, ax_sc):
         a.spines[["top"]].set_visible(False)

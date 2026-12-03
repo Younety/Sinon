@@ -301,3 +301,40 @@ def test_catalogue_searched_one_calendar_year_at_a_time():
     _, truncated = search_by_year(Recorder([s2({}, 1), s2({}, 2)]), AREA, date(2025, 1, 1),
                                   date(2025, 12, 31), 60, 2)
     assert truncated
+
+
+def test_rescue_counts_maybe_dates_for_newly_flooded_land():
+    # Ground flooded recently: MNDWI sees water there on 1 date of 8 (glint or haze on the
+    # others), ESA's classification on 2 more. Main rule alone: 12.5 % < 25 %, lost; with
+    # the "maybe" dates: 37.5 %, and the main rule did confirm it once (≥ 5 %): kept.
+    from pathlib import Path
+
+    from sinon.analysis.series import SeriesPoint, rescue
+    from sinon.data.fetch import MaskResult
+
+    shore = np.zeros((2, 2), bool)
+    shore[0, 0] = True
+    none = np.zeros((2, 2), bool)
+    valid = np.ones((2, 2), bool)
+    masks = [(shore, none)] + [(none, shore)] * 2 + [(none, none)] * 5
+    pairs = [(SeriesPoint(date(2026, 5, i + 1), f"s{i}", 0, 1.0, {"water": float(m.sum())}),
+              [MaskResult("water", Path("x.png"), 0.0, 1.0, (0, 0, 1, 1), mask=m.copy(),
+                          valid=valid, maybe=mb)])
+             for i, (m, mb) in enumerate(masks)]
+    rescue(pairs, pixel_area_km2=1.0)
+    assert [p.areas_km2["water"] for p, _ in pairs[:3]] == [1, 1, 1]
+
+
+def test_monotone_gap_ignores_curve_shape_and_catches_scatter():
+    from sinon.analysis.validate import Pair, isotonic, score
+
+    assert isotonic(np.array([1.0, 3.0, 2.0, 4.0])).tolist() == [1.0, 2.5, 2.5, 4.0]
+    # A curved but monotonic relation has no gap; Spearman cannot tell the plateau case.
+    curved = [Pair(date(2025, 1, i + 1), float(np.sqrt(v)), v, 0)
+              for i, v in enumerate([100.0, 400.0, 900.0, 1600.0])]
+    assert score(curved).monotone_gap_km2 == pytest.approx(0.0)
+    noisy = [Pair(date(2025, 1, i + 1), a, v, 0)
+             for i, (a, v) in enumerate([(10.0, 1.0), (12.0, 2.0), (11.0, 3.0), (13.0, 4.0)])]
+    s = score(noisy)
+    assert s.monotone_gap_km2 == pytest.approx(0.25)
+    assert s.monotone_gap_pct == pytest.approx(100 * 0.25 / 11.5)

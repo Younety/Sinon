@@ -47,6 +47,14 @@
 - Catalogue searched one calendar year at a time, `--max-scenes` now per year: La Serena
   touches 6 tiles (1 112 scenes in 2024–2025) and lost its oldest passes to the 1 000 cap.
   Past years stay cached a month. Validation: La Serena n = 84, ρ 0.928, r 0.971 (40 m).
+- Rescue counts the dates ESA calls a pixel water, not only MNDWI's, provided MNDWI confirms
+  it on ≥ 5 % of its dates: ground flooded in March 2025 at La Serena, often hidden from
+  MNDWI (glint, haze, over-corrected green), was never rescued (water area 104 → 93 km²
+  while the volume stayed flat).
+- Validation reports a third score, the gap to the monotone curve (mean distance between
+  each point and the isotonic fit of area on volume, km² and %): Spearman rewards a wrong
+  drift on a volume plateau. Validation: Buendía n = 84, ρ 0.994, r 0.992, gap 0.13 km²;
+  La Serena n = 83, ρ 0.869, r 0.986, gap 0.40 km² (was 1.08).
 - Maps show a single copy of the world (no repeated continents, no panning past the edges).
 - "Back to the area" button (⌖, under the zoom buttons) on every map: fetch, compare and
   timeline pages.

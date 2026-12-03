@@ -949,7 +949,9 @@ def validate(
         typer.echo(f"{n} observation(s) saved for site {db_site.slug}")
     typer.echo(f"{len(points)} passes kept, {len(rejected)} rejected, {sc.n} matched with an "
                f"official reading (≤ 4 days apart)")
-    typer.echo(f"Spearman ρ = {sc.spearman:.3f}   Pearson r = {sc.pearson:.3f}")
+    typer.echo(f"Spearman ρ = {sc.spearman:.3f}   Pearson r = {sc.pearson:.3f}   "
+               f"gap to monotone curve {sc.monotone_gap_km2:.2f} km² "
+               f"({sc.monotone_gap_pct:.1f} % of median area)")
     if sc.n < 10:
         typer.echo("Fewer than 10 matched dates: the scores are not meaningful yet; "
                    "widen the period.", err=True)
@@ -960,6 +962,7 @@ def validate(
     (out_dir / f"{stem}.json").write_text(json.dumps({
         "reservoir": name, "reference": "MITECO Boletín Hidrológico (provisional data)",
         "aoi": aoi.name, "n": sc.n, "spearman": sc.spearman, "pearson": sc.pearson,
+        "monotone_gap_km2": sc.monotone_gap_km2, "monotone_gap_pct": sc.monotone_gap_pct,
         "pairs": [{"date": p.day.isoformat(), "area_km2": round(p.area_km2, 4),
                    "volume_hm3": p.reference, "gap_days": p.gap_days} for p in pairs],
     }, indent=2), encoding="utf-8")

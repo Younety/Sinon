@@ -129,14 +129,27 @@ def _process(scenes, backend, aoi, masks, cache_dir, min_valid, refresh, resolut
 
 
 RESCUE_MIN_OCCURRENCE = 0.25
+# ... and the main rule alone must have seen it on this share of its dates: a pixel MNDWI
+# never calls water in two years (dark forest ESA calls water every day) is not a lake.
+RESCUE_MIN_MAIN = 0.05
 
 
 def rescue(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: float,
-           min_occurrence: float = RESCUE_MIN_OCCURRENCE) -> None:
-    """Accept a mask's "maybe" pixels where the pixel is in the mask on at least
-    `min_occurrence` of the dates it was seen. For water: a lake under haze or glint, still
-    classified as water by ESA, is kept; dark forest classified as water is not, because it
-    is never water by the main rule. In place, before fill_gaps."""
+           min_occurrence: float = RESCUE_MIN_OCCURRENCE,
+           min_main: float = RESCUE_MIN_MAIN) -> None:
+    """Accept a mask's "maybe" pixels where the pixel is in the mask or "maybe" on at least
+    `min_occurrence` of the dates it was seen, and in the mask itself on at least
+    `min_main` of them. For water: a lake under haze or glint, still classified as water by
+    ESA, is kept; a look-alike the main rule never confirms (dark forest classified as water
+    by ESA) is not. In place, before fill_gaps.
+
+    The occurrence counts "maybe" dates too: counting the main rule alone missed land
+    flooded recently and often hidden from MNDWI. La Serena, 2025: from March the lake
+    covered new ground, MNDWI failed there on many dates (summer glint or haze, winter
+    over-corrected green), the occurrence stayed below 25 % and 17.5 km² of water were
+    lost on 9 July. Validation 2024-2025: mean gap to the monotone area-volume curve
+    1.08 -> 0.40 km² on La Serena (0.49 without `min_main`), unchanged on Buendía
+    (0.13 km²); `min_main` at 2 %, 5 %, 10 %: 0.36, 0.40, 0.53 km²."""
     if not point_results:
         return
     for i, first in enumerate(point_results[0][1]):
@@ -144,9 +157,11 @@ def rescue(point_results: list[tuple[SeriesPoint, list]], pixel_area_km2: float,
             continue
         masks = [res[i] for _, res in point_results]
         seen = sum(m.valid.astype("uint16") for m in masks)
-        wet = sum(m.mask.astype("uint16") for m in masks)
+        main = sum(m.mask.astype("uint16") for m in masks)
+        wet = sum((m.mask | m.maybe).astype("uint16") for m in masks)
         with np.errstate(invalid="ignore", divide="ignore"):
-            often = np.where(seen > 0, wet / seen, 0) >= min_occurrence
+            often = ((np.where(seen > 0, wet / seen, 0) >= min_occurrence)
+                     & (np.where(seen > 0, main / seen, 0) >= min_main))
         for (p, _), m in zip(point_results, masks, strict=True):
             add = m.maybe & often
             if add.any():
