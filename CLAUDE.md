@@ -1,7 +1,7 @@
 # CLAUDE.md — working on SinoN
 
 Read this first. It holds what the code does not say: the goal, the rules, the decisions
-already taken and why, where the project stands, and how Paul (the author) wants to work.
+already taken and why, where the project stands, and how to work on it.
 Keep it up to date: when a decision is taken or a milestone moves, edit this file in the
 same commit.
 
@@ -15,29 +15,12 @@ area, change between two periods, snow, vegetation, burnt or built-up land in an
 Every figure comes with a map, a chart and the raw numbers, and methods are validated
 against official data. The long-term goal is an AI agent that answers a plain-language
 question with a reproducible report, then indicators useful to finance (oil storage,
-industrial activity) and many other fields. It is Paul's personal project, first for his
-CV (engineering student, IMT Mines Albi), possibly commercial later. Repo:
-github.com/Younety/sinon (public). Local copy on Paul's PC: `C:\dev\sinon` (Windows,
-Python 3.13).
+industrial activity) and many other fields. Repo: github.com/Younety/sinon (public).
 
-## 2. How Paul wants to work (apply always)
+## 2. Personal instructions
 
-- Answer in **French**, directly: the first sentence is the answer or the action. No
-  filler ("bonne question"), no closing summary that repeats the body.
-- **Define every acronym or technical term once**, at first use, whatever the field
-  (e.g. "MNDWI (Modified Normalized Difference Water Index)"). Formulas: say what each
-  symbol means, with units.
-- **Say when he is wrong**, before anything else. Do not adopt his view because it is his;
-  keep your analysis if his argument is not better. State real uncertainty; say "je ne
-  sais pas" and what to check.
-- **Cite sources** for factual claims (sites, papers, datasets).
-- When he asks for a file, script or tool: **produce it**, no confirmation round. Ask a
-  question only if information is missing, the most discriminating one first.
-- Code: comments explain intent, not syntax. No code blocks over ~20 lines in chat.
-- **Never present unfinished work as done** (CV, README, anything public). SinoN is
-  "en cours" until each milestone is really met.
-- Run the real commands yourself (tests, `sinon …`) and fix what breaks before handing
-  over: Paul switched to Claude Code precisely to stop copy-pasting errors.
+The author's working preferences and personal context live in `CLAUDE.local.md`
+(not committed, loaded automatically by Claude Code next to this file). Apply them.
 
 ## 3. Rules of the project (non-negotiable)
 
@@ -56,7 +39,7 @@ Python 3.13).
 5. **Credit others** (e.g. Global Water Watch in "Related work") when using or drawing on
    their data or methods.
 6. Tests for every behaviour; `ruff check src tests` and `pytest -q` clean before commit.
-   Tests must not touch the network or Paul's real database (see `tests/conftest.py`).
+   Tests must not touch the network or the user's real database (see `tests/conftest.py`).
 
 ## 4. Commands
 
@@ -72,7 +55,7 @@ update|search` (MITECO), `validate` (satellite vs official), `sites kinds|list|s
 import|export|verify|outline`, `db path`. Areas: `--place`, `--bbox`, `--aoi file.geojson`
 or `--site SLUG`. Outputs go to `outputs/`, downloads to `cache/` (both ignored by git).
 
-Useful real-world checks (need network, run on Paul's PC):
+Useful real-world checks (need network):
 ```bash
 sinon sites outline buendia-es --jrc
 sinon validate --reservoir "Buendía" --start 2024-01-01 --end 2025-12-31
@@ -157,7 +140,7 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   **Next steps, in order:**
   1. Terrain shadows in winter are taken for water (ESA SCL says "water" too): +12 km² on
      Buendía 6 Feb 2025. Proper fix = shadow mask from a DEM (Copernicus GLO-30) and the
-     sun angles in the STAC metadata, shadowed pixels = unknown (gap-filled). Ask Paul first:
+     sun angles in the STAC metadata, shadowed pixels = unknown (gap-filled). Ask the author first:
      it is a method change that needs re-validation.
   2. La Serena hits "Catalogue limit reached" (3 tiles × 2 years > `--max-scenes`): raise
      the default or paginate by year, then re-validate.
@@ -171,7 +154,7 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   worker thread; reproduced by `test_timeline_page_lists_every_kept_pass`, not when called
   alone, masks verified correct. Probably GDAL thread-local error state from another call
   surfacing there; not fixed.
-- `examples/serre_poncon.geojson` and `examples/etang_de_soulcem.geojson` are Paul's,
+- `examples/serre_poncon.geojson` and `examples/etang_de_soulcem.geojson` are the author's,
   deliberately untracked.
 
 ## 8. Roadmap
@@ -190,5 +173,5 @@ Scenario and feature ideas: `docs/IDEAS.md`. Related work and data licences:
 
 ## 9. Git
 
-Paul pushes himself (`git push --follow-tags`). Commit with clear messages; tag releases
+The author pushes (`git push --follow-tags`). Commit with clear messages; tag releases
 `vX.Y.Z` after updating `pyproject.toml`, `src/sinon/__init__.py`, CHANGELOG and README.

@@ -16,3 +16,6 @@ build/
 cache/
 outputs/
 .ipynb_checkpoints/
+
+# Personal Claude Code instructions
+CLAUDE.local.md
