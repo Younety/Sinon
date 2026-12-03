@@ -64,6 +64,12 @@
 - `sinon sites export` writes compact GeoJSON with coordinates rounded to 6 decimals, and
   `--simplify METRES`. Example export: `data/sites/reservoirs_es.geojson` (359 reservoirs,
   10 m simplification, ODbL).
+- Reference data behind a common interface (`sinon.reference.base.ReferenceSource`:
+  `update`, `find_sites`, `series` with volume, level, fill-ratio or area readings) and a
+  registry; MITECO is the first adapter, unchanged. `validate --site` picks the source
+  linked to the site, `--reference` forces one, a site outside coverage gets a message;
+  `sinon reference sources` lists them. Validation JSON names the source, licence, nature
+  and unit of the reference.
 - Validation reports a third score, the gap to the monotone curve (mean distance between
   each point and the isotonic fit of area on volume, km² and %): Spearman rewards a wrong
   drift on a volume plateau. Validation: Buendía n = 84, ρ 0.994, r 0.992, gap 0.13 km²;

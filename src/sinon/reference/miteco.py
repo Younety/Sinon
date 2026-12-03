@@ -22,6 +22,7 @@ from pathlib import Path
 import httpx
 
 from sinon.cache import DAY
+from sinon.reference.base import FILL_RATIO, VOLUME, ReferenceSource, RefReading, RefSite
 
 URL = ("https://www.miteco.gob.es/content/dam/miteco/es/agua/temas/"
        "evaluacion-de-los-recursos-hidricos/boletin-hidrologico/Historico-de-embalses/"
@@ -177,3 +178,42 @@ def search(data: dict[str, list[Reading]], name: str) -> list[str]:
     exact = [n for n in data if q in variants(n)]
     partial = [n for n in data if n not in exact and any(q in v for v in variants(n))]
     return exact + sorted(partial)
+
+
+class MitecoSource(ReferenceSource):
+    """MITECO Boletín Hidrológico behind the common interface: the functions above, unchanged,
+    with the reservoir name as identifier (the `source_ref` of imported Spanish sites)."""
+
+    id = "miteco"
+    name = "MITECO Boletín Hidrológico"
+    licence = "Public data (MITECO), provisional"
+    attribution = "MITECO Boletín Hidrológico (provisional data)"
+    coverage = ("ES",)
+    natures = (VOLUME, FILL_RATIO)
+
+    def __init__(self, cache_dir: Path = Path("cache")) -> None:
+        super().__init__(cache_dir)
+        self._data: dict[str, list[Reading]] | None = None
+
+    def update(self, *, refresh: bool = False, mdb_file: Path | None = None) -> None:
+        self._data = load(update(self.cache_dir, refresh=refresh, mdb_file=mdb_file))
+
+    def data(self) -> dict[str, list[Reading]]:
+        if self._data is None:
+            self.update()
+        return self._data
+
+    def place_query(self, ref: str) -> str:
+        return f"Embalse de {ref}"
+
+    def find_sites(self, query: str) -> list[RefSite]:
+        data = self.data()
+        return [RefSite(self.id, n, n, {"capacity_hm3": data[n][-1].capacity_hm3})
+                for n in search(data, query)]
+
+    def series(self, ref: str) -> list[RefReading]:
+        try:
+            readings = self.data()[ref]
+        except KeyError:
+            raise LookupError(f"{ref!r} is not in the MITECO database") from None
+        return [RefReading(r.day, r.volume_hm3, "hm3", VOLUME) for r in readings]

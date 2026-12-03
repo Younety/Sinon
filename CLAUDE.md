@@ -81,7 +81,9 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
 | `analysis/indices.py` | Mask catalogue `MASKS` (`MaskSpec`: rule, unknown, maybe, use cases) |
 | `analysis/series.py` | `build_series`, `passes_per_day`, `rescue`, `fill_gaps`, `_edge_contact`, `flag_outliers`, CSV, plot |
 | `analysis/validate.py` | Pair passes with official readings (≤ 4 days), Spearman/Pearson, plot |
-| `reference/miteco.py` | Spanish reservoirs, weekly volumes, auto-download (weekly, ETag) |
+| `reference/base.py` | `ReferenceSource` interface (`update`, `find_sites`, `series` → `RefReading` day/value/unit/nature), `OutsideCoverage` |
+| `reference/registry.py` | `SOURCES`, `get_source`, `source_for_site` (source picked from the site's links) |
+| `reference/miteco.py` | Spanish reservoirs, weekly volumes, auto-download (weekly, ETag); `MitecoSource` |
 | `report/maps.py`, `report/timeline.py` | Folium maps, timeline page (photo + mask, slider), home button, single world |
 | `db/` | SQLite site database: `SiteDB`, `kinds.py` (20 kinds), `importers.py` (Spain reservoirs), `outlines.py` (JRC max extent) |
 | `agent/`, `modules/`, `api/` | Placeholders for later milestones |
@@ -99,6 +101,13 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   on La Serena, 104 → 93 km² while the volume stayed flat; the 5 % keeps out dark land ESA
   calls water but MNDWI never does). Diagnosed first on La Serena, 19 Oct 2025.
 - **Hampel filter** flags outliers (window 3, 3 scaled MAD); flagged, never deleted.
+- **Validation is worldwide** (author, 2026-12-03): every reference goes through one
+  interface (`reference/base.py`: volume, level, fill_ratio or area readings) and a
+  registry; `validate --site` picks the source linked to the site, `--reference` forces
+  one, a site outside every source's coverage gets a message, not an error. A method change
+  (mask, gap filling, outline) is adopted only after comparison on the worldwide benchmark
+  (`sinon benchmark`, `data/benchmark/reservoirs.yaml`, results in `docs/BENCHMARK.md`),
+  not on one lake. National sources (MITECO, France…) are adapters among others.
 - **Spearman is the main validation score**: area and volume are monotonic, not linear.
   Published with it (2026-12-03, author's go): the **gap to the monotone curve** (mean
   |area − isotonic fit of area on volume|, km² and % of median area), because Spearman
@@ -162,16 +171,31 @@ sinon validate --reservoir "La Serena" --start 2024-01-01 --end 2025-12-31 --wor
   DEM shows 0.02 km² of shadow there. A DEM shadow mask (Copernicus GLO-30 + STAC sun
   angles, self + cast shadows) is drafted on local branch `terrain-shadows`, not wired in:
   only worth it in mountains, with validation data there. Ask the author before resuming.
-  **Next steps, in order:**
   Exported `data/sites/reservoirs_es.geojson` (2026-12-03, 359 sites, `--simplify 10`,
   4 MB, ODbL; see data/sites/README.md). Stale site `la-brena-es` deleted; the 17 sites
   whose MITECO series stopped (2006-2017) are kept (real lakes, still measurable).
-  **Next steps** (wait for the author's instructions before starting):
-  1. Six outlines far too small for their capacity (likely same-named ponds): fresneda-es,
-     los-molinos-es, santa-eulalia-es, somiedo-lagos-es, torrejon-tajo-tietar-es (0.0002 km²
-     for 188 hm³), vellon-el-pedrezuela-es. Fix via the manual CSV.
-  2. Oil terminals (OSM + Global Energy Monitor).
-  3. Close v0.3: README, CHANGELOG, tag `v0.3.0`.
+  **Worldwide validation programme** (author's plan, 2026-12-03; one commit per step):
+  1. Done: common `ReferenceSource` interface, registry, MITECO adapter (behaviour and
+     scores unchanged: Buendía ρ 0.994 by `--site` and by `--reservoir`), `validate --site`
+     / `--reference`, `sinon reference sources`.
+  2. Sources: short report first (licence, sign-up, format, useful series 2017–now) on
+     Hydroweb (Theia/CNES, worldwide altimetry), ResOpsUS (Zenodo, 679 US reservoirs to
+     2020), France Rhône-Méditerranée monthly bulletins (fill ratio on the 1st, PDF, match
+     ±4 days); later only: BoM, CWC, ANA, DWS, Shen et al. China.
+  3. `sinon benchmark` on `data/benchmark/reservoirs.yaml` (~30 lakes, all continents, both
+     hemispheres, varied difficulties), resumable, writes `docs/BENCHMARK.md`.
+  4. Worldwide site inventory: evaluate GeoDAR v1.1 and GRanD → `sites import
+     reservoirs-world` (idempotent (source, id) pairs); OSM per country as a complement.
+  5. Robustness tests (synthetic, offline): non-Latin names (slugify), southern hemisphere
+     and high latitudes, antimeridian, UTM zone mixing, lakes above the pixel cap, no JRC
+     coverage, reference coverage messages.
+  6. Real validation: Hydroweb lakes on several continents, ResOpsUS reservoirs,
+     Serre-Ponçon with the RM bulletin; results in docs/BENCHMARK.md and README (validated
+     = n ≥ 20, kept apart from the rest).
+  7. Look only: data.gouv.fr "Remplissage retenues EDF" (level, % or class? which lakes?).
+  Earlier leftovers: six outlines far too small for their capacity (fresneda-es,
+  los-molinos-es, santa-eulalia-es, somiedo-lagos-es, torrejon-tajo-tietar-es,
+  vellon-el-pedrezuela-es; fix via the manual CSV); oil terminals; close v0.3.
 - **Reservoir matching** (2026-12-03): manual list `src/sinon/db/miteco_osm_es.csv` first
   (hand-checked by place and basin), then exact keys, then `loose_key` for a single unused
   lake; one OSM lake never goes to two names (latest series wins; homonyms both reported =

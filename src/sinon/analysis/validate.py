@@ -22,7 +22,25 @@ from pathlib import Path
 import numpy as np
 
 from sinon.analysis.series import SeriesPoint
-from sinon.reference.miteco import Reading
+
+# Axis labels per nature of the reference (see sinon.reference.base).
+NATURE_LABELS = {"volume": "Stored volume", "level": "Water level",
+                 "fill_ratio": "Fill ratio", "area": "Water area"}
+
+
+def _value(reading) -> float:
+    """Value of a reference reading: RefReading.value, or a MITECO Reading's volume."""
+    return reading.value if hasattr(reading, "value") else reading.volume_hm3
+
+
+def reference_label(readings) -> str:
+    """'Stored volume (hm³)', 'Water level (m)'... for the first reading's nature."""
+    if not readings:
+        return "Reference"
+    r = readings[0]
+    nature, unit = getattr(r, "nature", "volume"), getattr(r, "unit", "hm3")
+    unit = {"hm3": "hm³", "km2": "km²"}.get(unit, unit)
+    return f"{NATURE_LABELS.get(nature, nature)} ({unit})"
 
 
 @dataclass(frozen=True)
@@ -42,10 +60,11 @@ class Scores:
     monotone_gap_pct: float = float("nan")  # the same, % of the median area
 
 
-def match(points: list[SeriesPoint], readings: list[Reading], mask: str = "water",
+def match(points: list[SeriesPoint], readings: list, mask: str = "water",
           max_gap_days: int = 4) -> list[Pair]:
     """Pair each satellite pass with the closest weekly reading (at most `max_gap_days`
-    apart); outliers flagged in the series are left out."""
+    apart); outliers flagged in the series are left out. `readings`: RefReading (any
+    source) or MITECO Reading, sorted by date."""
     days = np.array([r.day.toordinal() for r in readings])
     pairs = []
     for p in points:
@@ -55,7 +74,7 @@ def match(points: list[SeriesPoint], readings: list[Reading], mask: str = "water
         gap = abs(int(days[i]) - p.day.toordinal())
         if gap <= max_gap_days:
             pairs.append(Pair(p.day, p.filled_km2.get(mask, p.areas_km2[mask]),
-                              readings[i].volume_hm3, gap))
+                              _value(readings[i]), gap))
     return pairs
 
 
@@ -94,8 +113,9 @@ def score(pairs: list[Pair]) -> Scores:
     return Scores(len(pairs), pearson, spearman, gap, 100 * gap / float(np.median(a)))
 
 
-def plot_validation(points: list[SeriesPoint], readings: list[Reading], pairs: list[Pair],
-                    scores: Scores, path: Path, title: str, mask: str = "water") -> Path:
+def plot_validation(points: list[SeriesPoint], readings: list, pairs: list[Pair],
+                    scores: Scores, path: Path, title: str, mask: str = "water",
+                    attribution: str = "MITECO Boletín Hidrológico (provisional data)") -> Path:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -111,9 +131,9 @@ def plot_validation(points: list[SeriesPoint], readings: list[Reading], pairs: l
     if good:
         lo, hi = good[0].day, good[-1].day
         ref = [r for r in readings if lo <= r.day <= hi]
-        ax2.plot([r.day for r in ref], [r.volume_hm3 for r in ref], color="#444", lw=1.2,
-                 label="Stored volume, official (hm³)")
-    ax2.set_ylabel("Stored volume (hm³)", color="#444")
+        ax2.plot([r.day for r in ref], [_value(r) for r in ref], color="#444", lw=1.2,
+                 label=f"{reference_label(readings)}, reference")
+    ax2.set_ylabel(reference_label(readings), color="#444")
     ax.set_title(title, loc="left", fontsize=11)
     ax.grid(alpha=0.3)
     h1, l1 = ax.get_legend_handles_labels()
@@ -123,7 +143,7 @@ def plot_validation(points: list[SeriesPoint], readings: list[Reading], pairs: l
 
     ax_sc.scatter([p.reference for p in pairs], [p.area_km2 for p in pairs], s=14,
                   color="#1e88e5")
-    ax_sc.set_xlabel("Official volume (hm³)")
+    ax_sc.set_xlabel(f"Reference: {reference_label(readings)}")
     ax_sc.set_ylabel("Satellite water area (km²)")
     ax_sc.set_title(f"n = {scores.n}   Spearman ρ = {scores.spearman:.2f}   "
                     f"Pearson r = {scores.pearson:.2f}\ngap to monotone curve "
@@ -132,8 +152,8 @@ def plot_validation(points: list[SeriesPoint], readings: list[Reading], pairs: l
     ax_sc.grid(alpha=0.3)
     for a in (ax, ax_sc):
         a.spines[["top"]].set_visible(False)
-    fig.text(0.01, 0.01, "Contains modified Copernicus Sentinel data. Reference: MITECO "
-             "Boletín Hidrológico (provisional data). SinoN", fontsize=7, color="grey")
+    fig.text(0.01, 0.01, f"Contains modified Copernicus Sentinel data. Reference: "
+             f"{attribution}. SinoN", fontsize=7, color="grey")
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)

@@ -96,9 +96,14 @@ the tiles of the same pass are merged.
 ### Validation against official data
 
 ```bash
-sinon reference search "Buendía"
-sinon validate --reservoir "Buendía" --start 2024-01-01 --end 2025-12-31
+sinon reference sources                      # reference sources, coverage, licence
+sinon validate --site buendia-es --start 2024-01-01 --end 2025-12-31   # source picked from the site
+sinon validate --reservoir "Buendía" --start 2024-01-01 --end 2025-12-31   # by name (MITECO)
 ```
+
+Every reference source (national bulletin, altimetry...) goes through one interface and
+gives volume, level, fill ratio or area readings; `--reference` forces a source. A site no
+source covers gets a message saying so. Only MITECO (Spain) is available so far.
 
 Compares the satellite water area of a Spanish reservoir with its official weekly stored volume
 (MITECO Boletín Hidrológico, every reservoir above 5 hm³). The official database is downloaded

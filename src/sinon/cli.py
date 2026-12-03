@@ -810,6 +810,17 @@ reference_app = typer.Typer(help="Official reference data used to validate SinoN
 app.add_typer(reference_app, name="reference")
 
 
+@reference_app.command("sources")
+def reference_sources(cache_dir: Path = typer.Option(Path("cache"), help="Local cache")) -> None:
+    """Reference sources SinoN can validate against: coverage, what they measure, licence."""
+    from sinon.reference.registry import SOURCES
+
+    for cls in SOURCES.values():
+        src = cls(cache_dir)
+        typer.echo(f"{src.id:<10} {src.name} — {src.coverage_label()} — "
+                   f"{', '.join(src.natures)} — {src.licence}")
+
+
 @reference_app.command("update")
 def reference_update(
     file: Path = typer.Option(None, help="Import a BD-Embalses.mdb you already have"),
@@ -858,7 +869,8 @@ def _summarise_rejections(rejected) -> None:
 
 @app.command()
 def validate(
-    reservoir: str = typer.Option(..., help="Spanish reservoir name, e.g. 'Buendía'"),
+    reservoir: str = typer.Option(
+        None, help="Name in the reference source, e.g. 'Buendía' (MITECO by default)"),
     start: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
     end: datetime = typer.Option(..., formats=["%Y-%m-%d"], help="YYYY-MM-DD"),
     place: str = typer.Option(
@@ -866,6 +878,9 @@ def validate(
     ),
     place_index: int = typer.Option(0, help="Which match to use when a name is ambiguous"),
     site: str = typer.Option(None, help="Site from the database (slug or id), see `sinon sites list`"),
+    reference: str = typer.Option(
+        None, help="Force the reference source (default: the one linked to the site; "
+        "`sinon reference sources` lists them)"),
     aoi_file: Path = typer.Option(None, "--aoi", help="GeoJSON polygon of the reservoir"),
     min_clear: float = typer.Option(0.7, help="Min visible share of the reservoir per pass"),
     buffer: float = typer.Option(
@@ -884,25 +899,42 @@ def validate(
         True, "--timeline/--no-timeline", help="Map with a date slider and daily photos"
     ),
 ) -> None:
-    """Compare the satellite water area of a Spanish reservoir with its official weekly
-    storage: overlay chart, scatter plot, Spearman and Pearson correlations."""
+    """Compare the satellite water area of a site with a reference series (stored volume,
+    level, fill ratio or area): overlay chart, scatter plot, Spearman (main score), Pearson
+    and the gap to the monotone curve.
+
+    With --site, the reference is the source linked to the site (e.g. MITECO for an
+    imported Spanish reservoir); --reference forces one; --reservoir looks a name up in the
+    reference source (MITECO when none is given)."""
     from sinon.analysis.series import build_series
     from sinon.analysis.validate import match, plot_validation, score
     from sinon.aoi import AOI
     from sinon.data.backends import SENTINEL_2_L2A
     from sinon.geocode import geocode
-    from sinon.reference.miteco import load, search, update
+    from sinon.reference.base import OutsideCoverage
+    from sinon.reference.registry import get_source, source_for_site
 
-    data = load(update(cache_dir))
-    hits = search(data, reservoir)
-    if not hits:
-        raise typer.BadParameter(f"{reservoir!r} not in the MITECO database; "
-                                 "try `sinon reference search`")
-    name = hits[0]
-    readings = data[name]
-    typer.echo(f"Reference: {name} (MITECO, capacity {readings[-1].capacity_hm3:.0f} hm³)")
-
-    db_site = _site(site) if site else _known_site(f"miteco:{name}")
+    if (site is None) == (reservoir is None):
+        raise typer.BadParameter("give exactly one of --site or --reservoir")
+    db_site = _site(site) if site else None
+    try:
+        if db_site is not None:
+            source, ref = source_for_site(db_site, cache_dir, forced=reference)
+        else:
+            source = get_source(reference or "miteco", cache_dir)
+            hits = source.find_sites(reservoir)
+            if not hits:
+                raise typer.BadParameter(f"{reservoir!r} not in {source.name}; "
+                                         f"try `sinon reference search --source {source.id}`")
+            ref = hits[0].ref
+            db_site = _known_site(f"{source.id}:{ref}")
+        readings = source.series(ref)
+    except (OutsideCoverage, ValueError, LookupError) as exc:
+        typer.echo(f"No validation possible: {exc}", err=True)
+        raise typer.Exit(1) from None
+    name = ref
+    typer.echo(f"Reference: {ref} ({source.name}, {len(readings)} readings, "
+               f"{readings[0].nature if readings else '?'})")
     if aoi_file:
         aoi = AOI.from_geojson(aoi_file)
     elif db_site is not None and not place:
@@ -911,8 +943,9 @@ def validate(
         typer.echo(f"Outline: site {db_site.slug} from the database ({db_site.outline_source})")
         aoi = db_site.to_aoi()
     else:
-        query = place or f"Embalse de {name}"
-        places = geocode(query, country="es")
+        query = place or source.place_query(ref)
+        country = source.coverage[0].lower() if source.coverage and len(source.coverage) == 1             else None
+        places = geocode(query, country=country)
         water = [p for p in places if p.category.split("/")[0] in ("natural", "water", "landuse")
                  and p.geometry and p.geometry.get("type") != "Point"]
         pool = water or places
@@ -949,8 +982,8 @@ def validate(
                                                      "resolution_m": res,
                                                      "min_clear": min_clear})
         typer.echo(f"{n} observation(s) saved for site {db_site.slug}")
-    typer.echo(f"{len(points)} passes kept, {len(rejected)} rejected, {sc.n} matched with an "
-               f"official reading (≤ 4 days apart)")
+    typer.echo(f"{len(points)} passes kept, {len(rejected)} rejected, {sc.n} matched with a "
+               f"reference reading (≤ 4 days apart)")
     typer.echo(f"Spearman ρ = {sc.spearman:.3f}   Pearson r = {sc.pearson:.3f}   "
                f"gap to monotone curve {sc.monotone_gap_km2:.2f} km² "
                f"({sc.monotone_gap_pct:.1f} % of median area)")
@@ -962,15 +995,20 @@ def validate(
     stem = f"validate_{slug}_{start:%Y%m%d}_{end:%Y%m%d}"
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"{stem}.json").write_text(json.dumps({
-        "reservoir": name, "reference": "MITECO Boletín Hidrológico (provisional data)",
+        "reservoir": name, "reference": source.attribution, "reference_source": source.id,
+        "reference_licence": source.licence,
+        "reference_nature": readings[0].nature if readings else None,
+        "reference_unit": readings[0].unit if readings else None,
+        "site": db_site.slug if db_site else None,
         "aoi": aoi.name, "n": sc.n, "spearman": sc.spearman, "pearson": sc.pearson,
         "monotone_gap_km2": sc.monotone_gap_km2, "monotone_gap_pct": sc.monotone_gap_pct,
         "pairs": [{"date": p.day.isoformat(), "area_km2": round(p.area_km2, 4),
-                   "volume_hm3": p.reference, "gap_days": p.gap_days} for p in pairs],
+                   "reference_value": p.reference, "gap_days": p.gap_days} for p in pairs],
     }, indent=2), encoding="utf-8")
     try:
         png = plot_validation(points, readings, pairs, sc, out_dir / f"{stem}.png",
-                              f"SinoN validation — {name} — {start:%Y-%m-%d} → {end:%Y-%m-%d}")
+                              f"SinoN validation — {name} — {start:%Y-%m-%d} → {end:%Y-%m-%d}",
+                              attribution=source.attribution)
     except ImportError:
         png = None
         typer.echo('matplotlib is missing, chart skipped: pip install -e ".[dev]"', err=True)
