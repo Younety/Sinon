@@ -125,3 +125,12 @@ def test_period_is_campaign_cut_to_the_reference():
                                                                       date(2020, 12, 31))
     assert bm.overlap(date(2024, 1, 1), date(2025, 12, 31), refs) is None
     assert bm.overlap(date(2024, 1, 1), date(2025, 12, 31), []) is None
+
+
+def test_period_keeps_only_the_latest_years():
+    from sinon.reference.base import RefReading
+
+    refs = [RefReading(date(2015, 1, 1), 1.0, "hm3", "volume"),
+            RefReading(date(2025, 12, 31), 2.0, "hm3", "volume")]
+    lo, hi = bm.overlap(date(2017, 1, 1), date(2025, 12, 31), refs, years=3)
+    assert hi == date(2025, 12, 31) and lo == date(2022, 12, 31)

@@ -1070,13 +1070,16 @@ def benchmark(
     lakes_file: Path = typer.Option(Path("data/benchmark/reservoirs.yaml"), "--lakes",
                                     help="Benchmark list"),
     only: list[str] = typer.Option([], help="Run only these lake ids (repeat)"),
+    years: float = typer.Option(
+        3.0, help="Keep the latest N years of each lake's period (0 = all of it)"),
     run_name: str = typer.Option(
         None, "--run", help="Run name (folder in outputs/benchmark); default: version and "
         "git commit, e.g. v0.2.0-0b1ac00"),
     compare_to: str = typer.Option(None, help="Earlier run to compare with (Δρ column)"),
     rerun: bool = typer.Option(False, help="Recompute lakes already done in this run"),
     min_clear: float = typer.Option(0.7, help="Min visible share of the lake per pass"),
-    max_scenes: int = typer.Option(1000, help="Max scenes per calendar year"),
+    max_scenes: int = typer.Option(
+        3000, help="Max scenes per calendar year (lakes on many tiles need more)"),
     workers: int = typer.Option(4, help="Passes downloaded in parallel (1 to 8)"),
     cache_dir: Path = typer.Option(Path("cache"), help="Local cache (shared with validate)"),
     out_dir: Path = typer.Option(Path("outputs/benchmark"), help="Run folders"),
@@ -1104,7 +1107,7 @@ def benchmark(
     rev = bm.code_revision()
     run_name = run_name or f"v{__version__}" + (f"-{rev}" if rev else "")
     key = bm.settings_key(start.date(), end.date(), __version__, min_clear=min_clear,
-                          revision=rev)
+                          revision=rev, years=years, max_scenes=max_scenes)
     store = bm.RunStore(out_dir, run_name)
     be = choose_backend(SENTINEL_2_L2A)
 
@@ -1116,7 +1119,7 @@ def benchmark(
         else:
             source, ref = get_source(lake.reference_source, cache_dir), lake.reference_ref
         readings = source.series(ref)
-        period = bm.overlap(start.date(), end.date(), readings)
+        period = bm.overlap(start.date(), end.date(), readings, years or None)
         if period is None:
             span = (f"{readings[0].day} → {readings[-1].day}" if readings else "no readings")
             return bm.Result(lake.id, bm.INSUFFICIENT, key, cause=f"reference {source.id}:{ref} "

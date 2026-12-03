@@ -152,7 +152,8 @@ class RunStore:
                 for p in sorted(self.dir.glob("*.json"))}
 
 
-def overlap(start: date, end: date, readings) -> tuple[date, date] | None:
+def overlap(start: date, end: date, readings, years: float | None = None
+            ) -> tuple[date, date] | None:
     """Period of one lake: the campaign's, cut to the dates its reference covers (ResOpsUS
     ends in 2020, some MITECO series stopped years ago). None when they do not meet; the
     lake is then reported without downloading anything."""
@@ -161,6 +162,8 @@ def overlap(start: date, end: date, readings) -> tuple[date, date] | None:
     first = min(r.day for r in readings)
     last = max(r.day for r in readings)
     lo, hi = max(start, first), min(end, last)
+    if years:  # only the latest years: enough for a trend, kinder to the servers
+        lo = max(lo, date.fromordinal(hi.toordinal() - round(365.25 * years)))
     return (lo, hi) if lo <= hi else None
 
 
